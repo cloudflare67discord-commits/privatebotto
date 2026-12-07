@@ -68,7 +68,7 @@ function isWL(id) { return whitelist.has(id); }
 // ═══════════════════════════════════════════════════════════════
 
 function getCoins(id) {
-  if (!economy.has(id)) economy.set(id, 500);
+  if (!economy.has(id)) economy.set(id, 10);
   return economy.get(id);
 }
 function addCoins(id, n) {
@@ -232,19 +232,19 @@ async function cmdWL(i) {
   if (sub === 'add') {
     const u = i.options.getUser('user');
     whitelist.add(u.id);
-    if (!economy.has(u.id)) economy.set(u.id, 500);
+    if (!economy.has(u.id)) economy.set(u.id, 10);
     saveData();
-    return i.reply({ embeds: [new EmbedBuilder().setTitle('✅ Whitelist').setDescription(`<@${u.id}> a été ajouté à la whitelist.`).setColor(0x57F287)] });
+    return i.reply({ content: `✅ <@${u.id}> a été ajouté à la whitelist avec **10 €** de départ.` });
   }
   if (sub === 'remove') {
     const u = i.options.getUser('user');
     if (u.id === OWNER_ID) return i.reply({ content: '❌ Tu ne peux pas te retirer.', ephemeral: true });
     whitelist.delete(u.id);
     saveData();
-    return i.reply({ embeds: [new EmbedBuilder().setTitle('🗑️ Whitelist').setDescription(`<@${u.id}> a été retiré de la whitelist.`).setColor(0xED4245)] });
+    return i.reply({ content: `🗑️ <@${u.id}> a été retiré de la whitelist.` });
   }
   if (sub === 'list') {
-    const list = [...whitelist].map(id => `• <@${id}>`).join('\n') || 'Vide';
+    const list = [...whitelist].map(id => `<@${id}>`).join('\n') || 'Vide';
     return i.reply({ embeds: [new EmbedBuilder().setTitle('📋 Whitelist').setDescription(list).setColor(0x5865F2)] });
   }
 }
@@ -252,15 +252,9 @@ async function cmdWL(i) {
 async function cmdMP(i) {
   const target = i.options.getUser('user');
   const msg    = i.options.getString('message');
-  if (!isWL(target.id)) return i.reply({ content: `❌ <@${target.id}> n'est pas dans la whitelist.`, ephemeral: true });
+  if (!isWL(target.id)) return i.reply({ content: `❌ <@${target.id}> est pas dans la whitelist.`, ephemeral: true });
   try {
-    await target.send({ embeds: [new EmbedBuilder()
-      .setTitle('📨 Message privé via le bot')
-      .setDescription(msg)
-      .setFooter({ text: 'De : ' + i.user.username })
-      .setColor(0x57F287)
-      .setTimestamp()
-    ]});
+    await target.send(`📨 **${i.user.username}** t'a envoyé un message :\n\n${msg}`);
     await i.reply({ content: `✅ MP envoyé à <@${target.id}>.`, ephemeral: true });
   } catch {
     await i.reply({ content: `❌ Impossible d'envoyer un MP à <@${target.id}> (DMs fermés ?).`, ephemeral: true });
@@ -272,11 +266,7 @@ async function cmdAddCoins(i) {
   const target  = i.options.getUser('user');
   const montant = i.options.getInteger('montant');
   addCoins(target.id, montant);
-  return i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('💰 Coins ajoutés')
-    .setDescription(`<@${target.id}> a reçu **${montant} €**.\nNouveau solde : **${getCoins(target.id)} €**`)
-    .setColor(0x57F287)
-  ]});
+  return i.reply({ content: `💰 <@${target.id}> a reçu **${montant} €**. Solde : **${getCoins(target.id)} €**` });
 }
 
 async function cmdDelCoins(i) {
@@ -284,11 +274,7 @@ async function cmdDelCoins(i) {
   const target  = i.options.getUser('user');
   const montant = i.options.getInteger('montant');
   addCoins(target.id, -montant);
-  return i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('💸 Coins retirés')
-    .setDescription(`<@${target.id}> a perdu **${montant} €**.\nNouveau solde : **${getCoins(target.id)} €**`)
-    .setColor(0xED4245)
-  ]});
+  return i.reply({ content: `💸 <@${target.id}> a perdu **${montant} €**. Solde : **${getCoins(target.id)} €**` });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -297,12 +283,7 @@ async function cmdDelCoins(i) {
 
 async function cmdSolde(i) {
   const bal = getCoins(i.user.id);
-  await i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('💰 Solde de ' + i.user.username)
-    .setDescription(`Tu possèdes **${bal} €** sur ton compte.`)
-    .setColor(0xFFD700)
-    .setThumbnail(i.user.displayAvatarURL())
-  ]});
+  await i.reply({ content: `💰 **${i.user.username}** tu as **${bal} €**.` });
 }
 
 async function cmdDaily(i) {
@@ -314,29 +295,20 @@ async function cmdDaily(i) {
     const restant = cd - (now - last);
     const h = Math.floor(restant / 3600000);
     const m = Math.floor((restant % 3600000) / 60000);
-    return i.reply({ embeds: [new EmbedBuilder()
-      .setTitle('⏰ Daily déjà récupéré')
-      .setDescription(`Reviens dans **${h}h ${m}min** pour ton prochain daily.`)
-      .setColor(0xED4245)
-    ], ephemeral: true });
+    return i.reply({ content: `⏰ T'as déjà pris ton daily, reviens dans **${h}h ${m}min**.`, ephemeral: true });
   }
 
-  const gain = Math.floor(Math.random() * 3) + 3; // 3 à 5 €
+  const gain = Math.floor(Math.random() * 3) + 3;
   addCoins(i.user.id, gain);
   cooldowns.set(i.user.id, now);
   saveData();
 
-  await i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('🎁 Daily récupéré !')
-    .setDescription(`Tu récupères **${gain} €** !\n💰 Solde : **${getCoins(i.user.id)} €**`)
-    .setColor(0x57F287)
-  ]});
+  await i.reply({ content: `🎁 Tu récupères **${gain} €** ! Solde : **${getCoins(i.user.id)} €**` });
 }
 
 async function cmdClassement(i) {
-  // Initialiser tous les membres WL s'ils n'ont pas encore de solde
   for (const id of whitelist) {
-    if (!economy.has(id)) economy.set(id, 500);
+    if (!economy.has(id)) economy.set(id, 10);
   }
 
   const sorted = [...economy.entries()]
@@ -344,18 +316,17 @@ async function cmdClassement(i) {
     .sort((a, b) => b[1] - a[1])
     .slice(0, 10);
 
-  if (!sorted.length) return i.reply({ content: 'Personne n\'a encore de coins.', ephemeral: true });
+  if (!sorted.length) return i.reply({ content: 'Personne a encore de coins.', ephemeral: true });
 
   const medals = ['🥇', '🥈', '🥉'];
   const lines = sorted.map(([id, coins], k) =>
-    `${medals[k] || `**${k+1}.**`} <@${id}> — **${coins} €**`
+    `${medals[k] || `${k+1}.`} <@${id}> **${coins} €**`
   ).join('\n');
 
   await i.reply({ embeds: [new EmbedBuilder()
     .setTitle('🏆 Classement')
     .setDescription(lines)
     .setColor(0xFFD700)
-    .setFooter({ text: 'Membres de la whitelist uniquement' })
   ]});
 }
 
@@ -432,14 +403,7 @@ async function handleShopConfirm(i, id) {
   const wlUsers = [...whitelist].filter(uid => uid !== i.user.id);
 
   if (wlUsers.length === 0) {
-    return i.update({
-      embeds: [new EmbedBuilder()
-        .setTitle('✅ Achat confirmé !')
-        .setDescription(`Tu as acheté ${g.item.emoji} **${g.item.name}** !\n💰 Solde : **${getCoins(i.user.id)} €**`)
-        .setColor(0x57F287)
-      ],
-      components: []
-    });
+    return i.update({ content: `✅ Tu as acheté ${g.item.emoji} **${g.item.name}** ! Solde : **${getCoins(i.user.id)} €**`, embeds: [], components: [] });
   }
 
   const offrirGid = 'shopgift_' + i.user.id + '_' + g.item.name + '_' + Date.now();
@@ -478,22 +442,11 @@ async function handleShopGiftWho(i, id) {
   removeItem(i.user.id, g.item.name);
   addItem(targetId, g.item.name);
 
-  await i.update({
-    embeds: [new EmbedBuilder()
-      .setTitle('🎁 Cadeau envoyé !')
-      .setDescription(`${g.item.emoji} **${g.item.name}** offert à <@${targetId}> !`)
-      .setColor(0x57F287)
-    ],
-    components: []
-  });
+  await i.update({ content: `🎁 ${g.item.emoji} **${g.item.name}** offert à <@${targetId}> !`, embeds: [], components: [] });
 
   try {
     const target = await client.users.fetch(targetId);
-    await target.send({ embeds: [new EmbedBuilder()
-      .setTitle('🎁 Tu as reçu un cadeau !')
-      .setDescription(`${g.item.emoji} **${i.user.username}** t'a offert un **${g.item.name}** !`)
-      .setColor(0x57F287)
-    ]});
+    await target.send({ content: `🎁 **${i.user.username}** t'a offert un ${g.item.emoji} **${g.item.name}** !` });
   } catch {}
 }
 
@@ -511,25 +464,17 @@ async function cmdInventaire(i) {
 async function cmdOffrir(i) {
   const itemName = i.options.getString('objet');
   const target   = i.options.getUser('user');
-  if (!isWL(target.id)) return i.reply({ content: `❌ <@${target.id}> n'est pas dans la whitelist.`, ephemeral: true });
-  if (target.id === i.user.id) return i.reply({ content: '❌ Tu ne peux pas t\'offrir un cadeau tout seul.', ephemeral: true });
+  if (!isWL(target.id)) return i.reply({ content: `❌ <@${target.id}> est pas dans la whitelist.`, ephemeral: true });
+  if (target.id === i.user.id) return i.reply({ content: '❌ Tu peux pas t\'offrir un cadeau tout seul.', ephemeral: true });
 
   const found = SHOP_ITEMS.find(x => x.name.toLowerCase() === itemName.toLowerCase());
   if (!found) return i.reply({ content: `❌ Objet "${itemName}" introuvable.`, ephemeral: true });
-  if (!removeItem(i.user.id, found.name)) return i.reply({ content: `❌ Tu n'as pas de **${found.name}** dans ton inventaire.`, ephemeral: true });
+  if (!removeItem(i.user.id, found.name)) return i.reply({ content: `❌ T'as pas de **${found.name}** dans ton inventaire.`, ephemeral: true });
 
   addItem(target.id, found.name);
-  await i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('🎁 Cadeau offert !')
-    .setDescription(`${found.emoji} **${i.user.username}** offre un **${found.name}** à <@${target.id}> !`)
-    .setColor(0x57F287)
-  ]});
+  await i.reply({ content: `🎁 **${i.user.username}** offre un ${found.emoji} **${found.name}** à <@${target.id}> !` });
   try {
-    await target.send({ embeds: [new EmbedBuilder()
-      .setTitle('🎁 Tu as reçu un cadeau !')
-      .setDescription(`${found.emoji} **${i.user.username}** t'a offert un **${found.name}** !`)
-      .setColor(0x57F287)
-    ]});
+    await target.send({ content: `🎁 **${i.user.username}** t'a offert un ${found.emoji} **${found.name}** !` });
   } catch {}
 }
 
@@ -539,11 +484,7 @@ async function cmdOffrir(i) {
 
 async function cmdPile(i) {
   const r = Math.random() < 0.5;
-  await i.reply({ embeds: [new EmbedBuilder()
-    .setTitle('🪙 Pile ou Face')
-    .setDescription(r ? '## 🪙 PILE' : '## 🎰 FACE')
-    .setColor(r ? 0xFFD700 : 0x5865F2)
-  ]});
+  await i.reply({ content: r ? '🪙 **PILE**' : '🎰 **FACE**' });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -702,12 +643,12 @@ async function handleDefiRep(i, id) {
   if (!g) return i.reply({ content: '⌛ Défi expiré.', ephemeral: true });
   if (i.user.id !== g.target) return i.reply({ content: '❌ C\'est pas ton défi.', ephemeral: true });
 
-  await i.reply({ content: '📨 Je t\'envoie un MP, réponds-y !', ephemeral: true });
+  await i.reply({ content: '📨 Je t\'envoie un MP !', ephemeral: true });
 
   let dmChannel;
   try {
     dmChannel = await i.user.createDM();
-    await dmChannel.send('📝 Envoie ta réponse ici (un seul message) pour le défi. Tu as **2 minutes**.');
+    await dmChannel.send('Envoie ta réponse ici en un seul message. T\'as 2 minutes.');
   } catch {
     return i.followUp({ content: '❌ Impossible de t\'envoyer un MP (DMs fermés ?).', ephemeral: true });
   }
@@ -722,14 +663,14 @@ async function handleDefiRep(i, id) {
         .setFooter({ text: `Réponse de ${i.user.username} au défi ${type === 'v' ? 'Vérité' : 'Action'}` })
         .setColor(0x57F287)
       ]});
-      await dmChannel.send('✅ Ta réponse a été envoyée !');
+      await dmChannel.send('Réponse envoyée !');
     } catch {
-      await dmChannel.send('❌ Impossible d\'envoyer la réponse.').catch(() => {});
+      await dmChannel.send('Impossible d\'envoyer la réponse.').catch(() => {});
     }
     games.delete(gid);
   });
   collector.on('end', (col) => {
-    if (col.size === 0) dmChannel.send('⌛ Temps écoulé.').catch(() => {});
+    if (col.size === 0) dmChannel.send('Temps écoulé.').catch(() => {});
   });
 }
 
@@ -945,7 +886,7 @@ function bjEmbed(g, msg = '') {
     .addFields({ name: '\u200B', value: g.mise > 0 ? `💰 Mise : **${g.mise} €** | Solde : **${getCoins(g.uid)} €**` : '*Sans mise*' })
     .setDescription(msg ? `\n> **${msg}**` : null)
     .setColor(col)
-    .setFooter({ text: 'Tirer = prendre une carte • Rester = passer la main au croupier • Doubler = doubler la mise et tirer une carte' });
+    .setFooter({ text: 'Tirer = +1 carte  •  Rester = fin  •  Doubler = mise ×2 et +1 carte' });
 }
 
 function bjRows(gid, done) {
@@ -1134,12 +1075,10 @@ function minesEmbed(g) {
   return new EmbedBuilder()
     .setTitle('💣 Mines')
     .setDescription(
-      `**${g.nbombs} 💣 bombes** cachées sur la grille 5×5\n\n` +
-      `✅ Cases trouvées : **${g.safe}/${g.totalSafe}**\n` +
+      `**${g.nbombs} bombes** cachées | Cases : **${g.safe}/${g.totalSafe}**\n` +
       `\`[${bar}] ${pct}%\`\n\n` +
-      `📈 Multiplicateur actuel : **×${mult}**\n` +
-      (g.mise > 0 ? `💰 Gain si Cash Out maintenant : **${potential} €**\n` : '') +
-      `\n> Clique sur une case ou **Cash Out** pour encaisser.`
+      `Multiplicateur : **×${mult}**` +
+      (g.mise > 0 ? ` | Cash Out : **${potential} €**` : '')
     ).setColor(0xFEE75C);
 }
 
@@ -1435,9 +1374,8 @@ function crashEmbed(g) {
       `\`[${bar}]\`\n\n` +
       `## ×${g.current.toFixed(2)}\n\n` +
       (g.mise > 0
-        ? `💰 Mise : **${g.mise} €**\n💵 Si Cash Out maintenant : **${Math.floor(g.mise * g.current)} €**`
-        : '*Sans mise*') +
-      '\n\n> ⚠️ Encaisse avant que ça crash !'
+        ? `Mise : **${g.mise} €** | Cash Out : **${Math.floor(g.mise * g.current)} €**`
+        : 'Sans mise')
     ).setColor(color);
 }
 
@@ -1629,7 +1567,7 @@ const MEM_EMOJIS = ['🍕', '🎸', '🚀', '🦊', '🌈', '💡', '🎩', '�
 async function cmdMemory(i) {
   const pairs = [...MEM_EMOJIS, ...MEM_EMOJIS].sort(() => Math.random() - 0.5);
   const gid   = `mem_${i.user.id}_${Date.now()}`;
-  games.set(gid, { pairs, matched: Array(16).fill(false), flipped: [], moves: 0, uid: i.user.id, locked: false, lastMsg: 'Retourne des cartes pour trouver les paires !' });
+  games.set(gid, { pairs, matched: Array(16).fill(false), flipped: [], moves: 0, uid: i.user.id, locked: false, lastMsg: 'Clique sur les cartes !' });
   const g = games.get(gid);
   await i.reply({ embeds: [memEmbed(g)], components: memRows(gid, g) });
 }
@@ -1640,10 +1578,8 @@ function memEmbed(g) {
   return new EmbedBuilder()
     .setTitle('🃏 Memory — Trouve les 8 paires')
     .setDescription(
-      `🎯 Paires trouvées : **${paires}/8**\n` +
-      `🔄 Coups joués : **${g.moves}**\n\n` +
-      `> ${g.lastMsg}` +
-      (done ? '\n\n🎉 **Toutes les paires trouvées ! Bien joué !**' : '')
+      `Paires : **${paires}/8** | Coups : **${g.moves}**\n${g.lastMsg}` +
+      (done ? '\n\n🎉 Toutes les paires trouvées !' : '')
     ).setColor(done ? 0x57F287 : 0x5865F2);
 }
 
@@ -1705,7 +1641,7 @@ async function handleMemory(i, id) {
         if (!games.has(gid)) return;
         g.flipped = [];
         g.locked  = false;
-        g.lastMsg = `❌ Les cartes **${g.pairs[a]}** et **${g.pairs[b]}** ont été retournées. Réessaie !`;
+        g.lastMsg = `Réessaie !`;
         await safeEdit(i.message, { embeds: [memEmbed(g)], components: memRows(gid, g) });
       }, 1500);
     }
