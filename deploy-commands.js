@@ -68,10 +68,26 @@ const commands = [
 ].map(c => c.toJSON());
 
 const rest = new REST().setToken(process.env.TOKEN);
+
 (async () => {
   try {
+    // 1. Supprime les anciennes commandes de serveur (guilde) qui trainent, sur tous les serveurs du bot
+    const guilds = await rest.get(Routes.userGuilds());
+    for (const gd of guilds) {
+      await rest.put(Routes.applicationGuildCommands(process.env.CLIENT_ID, gd.id), { body: [] });
+      console.log('Anciennes commandes supprimées sur le serveur : ' + gd.name);
+    }
+
+    // 2. Enregistre les nouvelles commandes en global
     console.log('Déploiement des commandes...');
     await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: commands });
-    console.log('OK !');
+
+    // 3. Affiche ce que Discord a réellement enregistré
+    const registered = await rest.get(Routes.applicationCommands(process.env.CLIENT_ID));
+    console.log('OK ! Commandes enregistrées :');
+    for (const c of registered) {
+      const opts = (c.options || []).map(o => o.name).join(', ');
+      console.log(' /' + c.name + (opts ? '  (options : ' + opts + ')' : ''));
+    }
   } catch (e) { console.error(e); }
 })();
