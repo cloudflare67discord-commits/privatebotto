@@ -1,4 +1,6 @@
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const {
   Client, GatewayIntentBits, Partials, Events, MessageFlags, EmbedBuilder,
   ButtonBuilder, ButtonStyle, ActionRowBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
@@ -13,6 +15,78 @@ const client = new Client({
 const EPH = MessageFlags.Ephemeral;
 const OWNER_ID = '1348347939474374786';
 const whitelist = new Set([OWNER_ID]);
+
+// Sauvegarde de la WL dans un fichier (survit aux redemarrages).
+// Sauvegarde secondaire : fichier local (et volume Railway si il y en a un) + variable WL_IDS.
+const DATA_DIR  = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || __dirname;
+const WL_FILE   = path.join(DATA_DIR, 'whitelist.json');
+
+function loadWL() {
+  try {
+    if (fs.existsSync(WL_FILE)) {
+      const data = JSON.parse(fs.readFileSync(WL_FILE, 'utf8'));
+      (data.whitelist || []).forEach(id => whitelist.add(String(id)));
+    }
+  } catch (e) { console.error('Lecture WL impossible :', e.message); }
+  // IDs fixes depuis la variable d'environnement (ex : WL_IDS=123,456)
+  (process.env.WL_IDS || '').split(',').map(x => x.trim()).filter(Boolean).forEach(id => whitelist.add(id));
+  console.log('WL chargee : ' + whitelist.size + ' membre(s), fichier : ' + WL_FILE);
+}
+
+function saveWL() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = WL_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ whitelist: [...whitelist] }, null, 2));
+    fs.renameSync(tmp, WL_FILE);
+  } catch (e) { console.error('Sauvegarde WL impossible :', e.message); }
+  saveWLToDiscord();
+}
+
+// Sauvegarde principale : un message du bot dans les MP de Mirage (survit meme sans volume Railway).
+// Au demarrage, le bot relit ce message pour retrouver la WL. Ne supprime pas ce message !
+const WL_TAG = 'WL_DATA:';
+let wlMsg = null;
+let wlChain = Promise.resolve();
+let resolveWL;
+const wlReady = new Promise(r => { resolveWL = r; });
+
+async function loadWLFromDiscord() {
+  try {
+    const botId = client.user.id;
+    const owner = await client.users.fetch(OWNER_ID);
+    const dm    = await owner.createDM();
+    const msgs  = await dm.messages.fetch({ limit: 100 });
+    const mine  = [...msgs.values()]
+      .filter(m => m.author.id === botId && m.content.includes(WL_TAG))
+      .sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+    if (mine.length) {
+      wlMsg = mine[0];
+      const json = wlMsg.content.slice(wlMsg.content.indexOf(WL_TAG) + WL_TAG.length).trim();
+      JSON.parse(json).forEach(id => whitelist.add(String(id)));
+      for (const old of mine.slice(1)) old.delete().catch(() => {}); // anciennes sauvegardes en double
+    }
+    console.log('WL relue depuis les MP de Mirage : ' + whitelist.size + ' membre(s) au total');
+  } catch (e) {
+    console.error('Lecture de la WL dans les MP impossible :', e.message);
+  }
+}
+
+function saveWLToDiscord() {
+  wlChain = wlChain.then(async () => {
+    try {
+      const content = 'Sauvegarde de la whitelist (ne supprime pas ce message)\n' + WL_TAG + JSON.stringify([...whitelist]);
+      if (wlMsg) {
+        try { wlMsg = await wlMsg.edit(content); return; } catch { wlMsg = null; }
+      }
+      const owner = await client.users.fetch(OWNER_ID);
+      wlMsg = await owner.send(content);
+    } catch (e) {
+      console.error('Sauvegarde de la WL dans les MP impossible :', e.message);
+    }
+  });
+}
+loadWL();
 const isWL = id => whitelist.has(id);
 
 // Parties en cours
@@ -52,14 +126,17 @@ async function animate(i, embeds, ms = 500) {
   }
 }
 
-client.once(Events.ClientReady, () => {
+client.once(Events.ClientReady, async () => {
   console.log('Connecte : ' + client.user.tag);
   client.user.setActivity('avec Mirage et ses amis', { type: 0 });
+  await loadWLFromDiscord();
+  resolveWL();
 });
 
 // ROUTER
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    await wlReady;
     const known = interaction.isChatInputCommand() || interaction.isButton() ||
                   interaction.isStringSelectMenu() || interaction.isUserSelectMenu();
     if (!known) return;
@@ -139,12 +216,14 @@ async function cmdWL(i) {
   if (sub === 'add') {
     const u = i.options.getUser('user');
     whitelist.add(u.id);
-    return i.reply({ embeds: [emb('Whitelist', '<@' + u.id + '> a ete ajoute a la WL.', 0x57F287)] });
+    saveWL();
+    return i.reply({ content: '<@' + u.id + '>', allowedMentions: { users: [u.id] }, embeds: [emb('Whitelist', '<@' + u.id + '> a ete ajoute a la WL.', 0x57F287)] });
   }
   if (sub === 'remove') {
     const u = i.options.getUser('user');
     if (u.id === OWNER_ID) return i.reply(eph('Tu peux pas te retirer.'));
     whitelist.delete(u.id);
+    saveWL();
     return i.reply({ embeds: [emb('Whitelist', '<@' + u.id + '> a ete retire de la WL.', 0xED4245)] });
   }
   if (sub === 'list') {
@@ -315,6 +394,8 @@ async function cmdDefi(i) {
   setGame(gid, { challenger: i.user.id, target: target.id });
 
   await i.reply({
+    content: '<@' + target.id + '>',
+    allowedMentions: { users: [target.id] },
     embeds: [emb('Action ou Verite', '<@' + target.id + '>, **' + i.user.username + '** te defie !\nQu\'est-ce que tu choisis ?')],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('cfd_v_' + gid).setLabel('Verite').setStyle(ButtonStyle.Primary),
@@ -417,6 +498,8 @@ async function cmdChifoumi(i) {
   setGame(gid, { solo: false, p1: i.user.id, p2: opp.id, choices: {} });
 
   await i.reply({
+    content: '<@' + opp.id + '>',
+    allowedMentions: { users: [opp.id] },
     embeds: [new EmbedBuilder()
       .setTitle('Chifoumi 1v1')
       .setDescription('<@' + i.user.id + '> defie <@' + opp.id + '> !\n\nLes deux joueurs doivent choisir leur main.')
@@ -853,6 +936,8 @@ async function cmdDiceDuel(i) {
   setGame(gid, { p1: i.user.id, p2: opp.id, rolled: {} });
 
   await i.reply({
+    content: '<@' + opp.id + '>',
+    allowedMentions: { users: [opp.id] },
     embeds: [new EmbedBuilder()
       .setTitle('Duel de Des')
       .setDescription('<@' + i.user.id + '> defie <@' + opp.id + '> au duel de des !\n\nChacun lance son de en cliquant ci-dessous.')
@@ -988,7 +1073,7 @@ async function cmdTicTacToe(i) {
   const gid = 'ttt_' + i.user.id + '_' + Date.now();
   const g = { board: Array(9).fill(null), turn: i.user.id, p1: i.user.id, p2: opp.id, sym: { [i.user.id]: '❌', [opp.id]: '⭕' } };
   setGame(gid, g);
-  await i.reply({ embeds: [tttEmbed(g)], components: tttRows(gid, g) });
+  await i.reply({ content: '<@' + opp.id + '>', allowedMentions: { users: [opp.id] }, embeds: [tttEmbed(g)], components: tttRows(gid, g) });
 }
 
 function tttEmbed(g, result = null) {
@@ -1160,7 +1245,28 @@ async function pushPublic(g, payload) {
   }
 }
 
-const unoRefresh = (g, gid) => pushPublic(g, { embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+const unoRefresh = async (g, gid) => {
+  await pushPublic(g, { embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+  await unoPing(g);
+};
+
+// Une modification de message ne notifie pas : on envoie un petit message avec le ping du joueur,
+// et on supprime le precedent pour ne pas remplir le salon.
+async function unoClearPing(g) {
+  if (g.pingMsg && g.pingHook) await g.pingHook.deleteReply(g.pingMsg.id).catch(() => {});
+  g.pingMsg = null;
+  g.pingHook = null;
+}
+
+async function unoPing(g) {
+  await unoClearPing(g);
+  if (!g.hook) return;
+  const pid = g.players[g.turn];
+  try {
+    g.pingMsg  = await g.hook.followUp({ content: '<@' + pid + '> c\'est ton tour au UNO !', allowedMentions: { users: [pid] } });
+    g.pingHook = g.hook;
+  } catch (e) { console.error('UNO ping :', e.message); }
+}
 
 function unoLobbyEmbed(g) {
   const list = g.players.map((p, k) => (k === 0 ? '👑' : '•') + ' <@' + p + '>').join('\n');
@@ -1313,7 +1419,7 @@ async function handleUnoButton(i, id) {
     await i.update({ embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
     g.hook = i;
     g.msg = i.message;
-    return;
+    return unoPing(g);
   }
 
   // Bouton public "Mes cartes" : seulement le joueur dont c'est le tour
@@ -1367,6 +1473,7 @@ async function handleUnoButton(i, id) {
     // Victoire
     if (hand.length === 0) {
       games.delete(gid);
+      await unoClearPing(g);
       await i.update({ embeds: [emb('UNO', 'Tu as joue **' + unoStr(card) + '**, ta derniere carte !', UNO_BLUE)], components: [] });
       return pushPublic(g, { embeds: [emb('UNO termine !', '<@' + uid + '> a joue sa derniere carte et remporte la partie !', 0x57F287)], components: [] });
     }
