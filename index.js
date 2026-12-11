@@ -553,8 +553,8 @@ async function cmdMines(i) {
 }
 
 function minesEmbed(g) {
-  return emb('Mines',
-    '**' + g.nbombs + '** bombes cachees\nCases sures trouvees : **' + g.safe + '/' + g.totalSafe + '**\n\nClique sur une case, ou Arreter pour t\'arreter ici.',
+  return emb('⛏️ Mines',
+    '**' + g.nbombs + '** bombes cachees\nDiamants trouves : **' + g.safe + '/' + g.totalSafe + '** 💎\n\nClique sur une case pour miner, ou Arreter pour t\'arreter ici.',
     0xFEE75C);
 }
 
@@ -567,7 +567,7 @@ function minesRows(gid, g, done) {
       const rev = g.revealed[idx];
       row.addComponents(new ButtonBuilder()
         .setCustomId('mines_click_' + gid + '_' + idx)
-        .setLabel(rev ? (g.grid[idx] === 'bomb' ? '💣' : '✅') : '⬛')
+        .setLabel(rev ? (g.grid[idx] === 'bomb' ? '💣' : '💎') : '⬛')
         .setStyle(rev ? (g.grid[idx] === 'bomb' ? ButtonStyle.Danger : ButtonStyle.Success) : ButtonStyle.Secondary)
         .setDisabled(rev || done));
     }
@@ -593,7 +593,7 @@ async function handleMines(i, id) {
     games.delete(gid);
     g.revealed = g.revealed.map(() => true);
     return i.update({
-      embeds: [emb('Mines', 'Tu t\'arretes avec **' + g.safe + '/' + g.totalSafe + '** cases sures trouvees.', 0x57F287)],
+      embeds: [emb('⛏️ Mines', 'Tu t\'arretes avec **' + g.safe + '/' + g.totalSafe + '** diamants 💎', 0x57F287)],
       components: minesRows(gid, g, true)
     });
   }
@@ -612,7 +612,7 @@ async function handleMines(i, id) {
       games.delete(gid);
       g.revealed = g.revealed.map(() => true);
       return i.update({
-        embeds: [emb('BOOM !', 'Tu as touche une bombe !\nCases sures trouvees : **' + g.safe + '/' + g.totalSafe + '**', 0xED4245)],
+        embeds: [emb('BOOM !', 'Tu as touche une bombe !\nDiamants trouves : **' + g.safe + '/' + g.totalSafe + '** 💎', 0xED4245)],
         components: minesRows(gid, g, true)
       });
     }
@@ -622,7 +622,7 @@ async function handleMines(i, id) {
       games.delete(gid);
       g.revealed = g.revealed.map(() => true);
       return i.update({
-        embeds: [emb('Parfait !', 'Toutes les cases sures ont ete trouvees !', 0x57F287)],
+        embeds: [emb('Parfait !', 'Tu as mine tous les diamants ! 💎💎💎', 0x57F287)],
         components: minesRows(gid, g, true)
       });
     }
@@ -698,7 +698,7 @@ async function cmdCrash(i) {
   // Point de crash : souvent bas, parfois tres haut (plafonne a x50)
   const crashAt = round2(Math.min(50, Math.max(1.2, 0.97 / (1 - Math.random()))));
   const gid = 'crash_' + i.user.id + '_' + Date.now();
-  const g = { crashAt, current: 1.0, uid: i.user.id, active: true, pending: Promise.resolve() };
+  const g = { crashAt, current: 1.0, frame: 0, uid: i.user.id, active: true, pending: Promise.resolve() };
   setGame(gid, g);
 
   await i.reply({
@@ -718,12 +718,13 @@ async function crashLoop(i, g, gid) {
     if (!g.active) return;
 
     g.current = round2(Math.max(g.current + 0.01, g.current * (1.08 + Math.random() * 0.12)));
+    g.frame++;
 
     if (g.current >= g.crashAt) {
       g.active = false;
       games.delete(gid);
       g.pending = i.editReply({
-        embeds: [emb('CRASH !', 'La courbe s\'est ecrasee a **x' + g.crashAt.toFixed(2) + '** !\nTu n\'as pas encaisse a temps.', 0xED4245)],
+        embeds: [emb('💥 BOOM, la fusee a explose !', crashTrack(g, '💥') + '\n\nExplosion a **x' + g.crashAt.toFixed(2) + '** !\nTu n\'as pas encaisse a temps.', 0xED4245)],
         components: []
       }).catch(() => {});
       return g.pending;
@@ -737,13 +738,19 @@ async function crashLoop(i, g, gid) {
   if (g.active) { g.active = false; games.delete(gid); }
 }
 
+// Piste de la fusee : elle avance sur une echelle fixe (x1 a x10), ce qui ne revele pas le point de crash
+function crashTrack(g, icon = '🚀') {
+  const len = 10;
+  const pos = Math.max(0, Math.min(len - 1, Math.floor(Math.log10(Math.max(g.current, 1)) * (len - 1))));
+  const flame = (g.frame || 0) % 2 === 0 ? '🔥' : '💨';
+  const left  = '▰'.repeat(pos);
+  const right = '▱'.repeat(len - 1 - pos);
+  return '🌍 ' + left + (pos > 0 && icon === '🚀' ? flame : '') + icon + right + ' 🌕';
+}
+
 function crashEmbed(g) {
-  // Barre sur une echelle fixe (x1 a x10), elle ne revele pas le point de crash
-  const max = 10;
-  const filled = Math.max(0, Math.min(max, Math.floor(Math.log10(Math.max(g.current, 1)) * max)));
-  const bar = '█'.repeat(filled) + '░'.repeat(max - filled);
-  return emb('Crash',
-    '```\n[' + bar + ']\n```\n📈 **x' + g.current.toFixed(2) + '**\n\nEncaisse avant que ca crash !',
+  return emb('🚀 Crash',
+    crashTrack(g) + '\n\n**x' + g.current.toFixed(2) + '**\n\nEncaisse avant que la fusee explose !',
     g.current < 2 ? 0x57F287 : g.current < 5 ? 0xFEE75C : 0xED4245);
 }
 
@@ -761,8 +768,8 @@ async function handleCrash(i, id) {
   await i.deferUpdate();
   await g.pending;
   await i.editReply({
-    embeds: [emb('Encaisse a x' + value.toFixed(2),
-      'Tu as encaisse a **x' + value.toFixed(2) + '** !\nLe crash etait prevu a **x' + g.crashAt.toFixed(2) + '**.', 0x57F287)],
+    embeds: [emb('✅ Encaisse a x' + value.toFixed(2),
+      crashTrack(g, '🚀') + '\n\nTu as saute de la fusee a **x' + value.toFixed(2) + '** !\nElle devait exploser a **x' + g.crashAt.toFixed(2) + '**.', 0x57F287)],
     components: []
   });
 }
@@ -1032,10 +1039,9 @@ async function handleMemory(i, id) {
 }
 
 // UNO
-// Message public avec un bouton "Cartes" que seul le joueur dont c'est le tour peut utiliser.
+// Message public avec un bouton "Mes cartes" que seul le joueur dont c'est le tour peut utiliser.
 // Il recoit alors un message prive (visible que par lui) avec ses cartes et les boutons pour jouer.
-// Mirage peut ajouter des joueurs non WL avec le bouton "Ajouter un joueur" : ils peuvent jouer
-// au UNO meme sans pouvoir utiliser de commande.
+// Tout le monde (WL ou non) peut rejoindre un UNO, jusqu'a 10 joueurs, sans pouvoir utiliser les autres commandes.
 const UNO_COLORS = ['🔴','🔵','🟢','🟡'];
 const UNO_VALS   = ['0','1','2','3','4','5','6','7','8','9','Passe','Reverse','+2'];
 const UNO_BLUE   = 0x3498DB;
@@ -1089,7 +1095,7 @@ const unoRefresh = (g, gid) => pushPublic(g, { embeds: [unoGameEmbed(g)], compon
 
 function unoLobbyEmbed(g) {
   const list = g.players.map((p, k) => (k === 0 ? '👑' : '•') + ' <@' + p + '>').join('\n');
-  return emb('UNO Lobby', 'Joueurs (' + g.players.length + '/6) :\n' + list + '\n\nMirage peut ajouter des joueurs et lancer la partie.');
+  return emb('UNO Lobby', 'Joueurs (' + g.players.length + '/10) :\n' + list + '\n\nTout le monde peut cliquer sur Rejoindre. Mirage lance la partie.');
 }
 
 const unoLobbyRows = gid => [new ActionRowBuilder().addComponents(
@@ -1105,15 +1111,15 @@ function unoGameEmbed(g) {
   }).join('\n');
   const cur = g.players[g.turn];
   const action = g.pendingWild
-    ? '<@' + cur + '> doit choisir une couleur (bouton Cartes).'
-    : 'C\'est au tour de <@' + cur + '>. Clique sur **Cartes** pour voir ta main et jouer.';
+    ? '<@' + cur + '> doit choisir une couleur (bouton Mes cartes).'
+    : 'C\'est au tour de <@' + cur + '>. Clique sur **Mes cartes** pour voir ta main et jouer.';
   return emb('UNO',
     'Carte du dessus : **' + unoStr(unoTop(g)) + '**\nSens : ' + (g.direction === 1 ? '➡️' : '⬅️') + '\n\n' + lines + '\n\n' + action,
     0xFEE75C);
 }
 
 const unoPublicRows = gid => [new ActionRowBuilder().addComponents(
-  new ButtonBuilder().setCustomId('uno_cards_' + gid).setLabel('🃏 Cartes').setStyle(ButtonStyle.Primary)
+  new ButtonBuilder().setCustomId('uno_cards_' + gid).setLabel('🃏 Mes cartes').setStyle(ButtonStyle.Primary)
 )];
 
 // Message prive : cartes + boutons pour jouer
@@ -1192,9 +1198,8 @@ async function handleUnoButton(i, id) {
   if (action === 'join') {
     const g = games.get(parts.slice(2).join('_'));
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
-    if (!isWL(uid)) return i.reply(eph('Demande a Mirage de t\'ajouter a la partie.'));
     if (g.players.includes(uid)) return i.reply(eph('T\'es deja dans la partie.'));
-    if (g.players.length >= 6) return i.reply(eph('Partie pleine.'));
+    if (g.players.length >= 10) return i.reply(eph('Partie pleine (10 joueurs max).'));
     g.players.push(uid);
     g.t = Date.now();
     await i.update({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(parts.slice(2).join('_')) });
@@ -1208,13 +1213,13 @@ async function handleUnoButton(i, id) {
     const g   = games.get(gid);
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
     if (uid !== OWNER_ID) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
-    const free = 6 - g.players.length;
+    const free = 10 - g.players.length;
     if (free <= 0) return i.reply(eph('Partie pleine.'));
     return i.reply({
       content: 'Choisis les joueurs a ajouter (WL ou non).',
       components: [new ActionRowBuilder().addComponents(
         new UserSelectMenuBuilder().setCustomId('uno_add_' + gid).setPlaceholder('Choisir des joueurs...')
-          .setMinValues(1).setMaxValues(Math.min(5, free))
+          .setMinValues(1).setMaxValues(Math.min(10, free))
       )],
       flags: EPH
     });
@@ -1242,7 +1247,7 @@ async function handleUnoButton(i, id) {
     return;
   }
 
-  // Bouton public "Cartes" : seulement le joueur dont c'est le tour
+  // Bouton public "Mes cartes" : seulement le joueur dont c'est le tour
   if (action === 'cards') {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
@@ -1283,8 +1288,8 @@ async function handleUnoButton(i, id) {
 
     const hand = g.hands[uid];
     const card = hand[cardIdx];
-    if (!card) return unoGone(i, 'Carte invalide, rouvre ta main avec Cartes.');
-    if (!unoCanPlay(card, unoTop(g))) return unoGone(i, 'Tu peux pas jouer cette carte, rouvre ta main avec Cartes.');
+    if (!card) return unoGone(i, 'Carte invalide, rouvre ta main avec Mes cartes.');
+    if (!unoCanPlay(card, unoTop(g))) return unoGone(i, 'Tu peux pas jouer cette carte, rouvre ta main avec Mes cartes.');
 
     g.t = Date.now();
     hand.splice(cardIdx, 1);
@@ -1337,7 +1342,7 @@ async function handleUnoAdd(i, id) {
 
   const added = [], skipped = [];
   for (const u of i.users.values()) {
-    if (u.bot || g.players.includes(u.id) || g.players.length >= 6) { skipped.push(u); continue; }
+    if (u.bot || g.players.includes(u.id) || g.players.length >= 10) { skipped.push(u); continue; }
     g.players.push(u.id);
     added.push(u);
   }
