@@ -1,7 +1,7 @@
 require('dotenv').config();
 const {
   Client, GatewayIntentBits, Partials, Events, MessageFlags, EmbedBuilder,
-  ButtonBuilder, ButtonStyle, ActionRowBuilder, StringSelectMenuBuilder
+  ButtonBuilder, ButtonStyle, ActionRowBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
 
 // Seuls Guilds et DirectMessages sont necessaires (pas d'intent privilegie)
@@ -17,6 +17,16 @@ const isWL = id => whitelist.has(id);
 
 // Parties en cours
 const games = new Map();
+
+// Enregistre une partie (avec une date pour le nettoyage automatique)
+function setGame(gid, g) { g.t = Date.now(); games.set(gid, g); return g; }
+setInterval(() => {
+  const cutoff = Date.now() - 3 * 3600 * 1000;
+  for (const [k, g] of games) if ((g.t || 0) < cutoff) games.delete(k);
+}, 10 * 60 * 1000).unref();
+
+// Evite que le bot s'arrete sur une erreur non geree
+process.on('unhandledRejection', err => console.error('Rejection non geree :', err));
 
 // Utilitaires
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -50,14 +60,19 @@ client.once(Events.ClientReady, () => {
 // ROUTER
 client.on(Events.InteractionCreate, async interaction => {
   try {
-    const known = interaction.isChatInputCommand() || interaction.isButton() || interaction.isStringSelectMenu();
+    const known = interaction.isChatInputCommand() || interaction.isButton() ||
+                  interaction.isStringSelectMenu() || interaction.isUserSelectMenu();
     if (!known) return;
 
-    if (!isWL(interaction.user.id)) return interaction.reply(eph('T\'es pas dans la WL.'));
+    // Les non WL ne peuvent rien faire, sauf cliquer sur une partie de UNO
+    // (le handler UNO verifie que la personne a bien ete ajoutee a la partie)
+    const unoClick = !interaction.isChatInputCommand() && interaction.customId.startsWith('uno_');
+    if (!isWL(interaction.user.id) && !unoClick) return interaction.reply(eph('T\'es pas dans la WL.'));
 
-    if (interaction.isChatInputCommand()) return handleCommand(interaction);
-    if (interaction.isButton())           return handleButton(interaction);
-    if (interaction.isStringSelectMenu()) return handleSelect(interaction);
+    if (interaction.isChatInputCommand())  return handleCommand(interaction);
+    if (interaction.isButton())            return handleButton(interaction);
+    if (interaction.isStringSelectMenu())  return handleSelect(interaction);
+    if (interaction.isUserSelectMenu())    return handleUserSelect(interaction);
   } catch (err) {
     console.error('Erreur :', err);
     try {
@@ -108,6 +123,11 @@ async function handleSelect(i) {
   const id = i.customId;
   if (id.startsWith('uno_color_')) return handleUnoColor(i, id);
   if (id.startsWith('pendu_'))     return handlePenduSelect(i, id);
+}
+
+async function handleUserSelect(i) {
+  const id = i.customId;
+  if (id.startsWith('uno_add_')) return handleUnoAdd(i, id);
 }
 
 // WL et MP
@@ -163,7 +183,7 @@ async function cmdCoin(i) {
   if (!['pile', 'face'].includes(choix)) return i.reply(eph('Ecris "pile" ou "face".'));
 
   const gid = 'coin_' + i.user.id + '_' + Date.now();
-  games.set(gid, { uid: i.user.id, choix });
+  setGame(gid, { uid: i.user.id, choix });
 
   await i.reply({
     embeds: [emb('Pile ou Face', 'Tu joues sur **' + choix + '**.\nClique pour lancer la piece.')],
@@ -223,7 +243,7 @@ async function cmdDefi(i) {
   if (target.id === i.user.id) return i.reply(eph('Tu peux pas te defier toi-meme.'));
 
   const gid = 'cfd_' + i.user.id + '_' + target.id + '_' + Date.now();
-  games.set(gid, { challenger: i.user.id, target: target.id });
+  setGame(gid, { challenger: i.user.id, target: target.id });
 
   await i.reply({
     embeds: [emb('Action ou Verite', '<@' + target.id + '>, **' + i.user.username + '** te defie !\nQu\'est-ce que tu choisis ?')],
@@ -315,7 +335,7 @@ async function cmdChifoumi(i) {
   const gid = 'cff_' + i.user.id + '_' + Date.now();
 
   if (!opp) {
-    games.set(gid, { solo: true, p1: i.user.id });
+    setGame(gid, { solo: true, p1: i.user.id });
     return i.reply({
       embeds: [emb('Chifoumi', '<@' + i.user.id + '> joue contre le bot !\n\nFais ton choix :')],
       components: [cfRow('cff_bot_' + gid)]
@@ -325,7 +345,7 @@ async function cmdChifoumi(i) {
   if (!isWL(opp.id)) return i.reply(eph('<@' + opp.id + '> n\'est pas dans la WL.'));
   if (opp.id === i.user.id) return i.reply(eph('Tu peux pas jouer contre toi-meme.'));
 
-  games.set(gid, { solo: false, p1: i.user.id, p2: opp.id, choices: {} });
+  setGame(gid, { solo: false, p1: i.user.id, p2: opp.id, choices: {} });
 
   await i.reply({
     embeds: [new EmbedBuilder()
@@ -374,34 +394,37 @@ async function handleChifoumiBtn(i, id) {
     if (i.user.id !== g.p1 && i.user.id !== g.p2) return i.reply(eph('T\'es pas dans cette partie.'));
     if (g.choices[i.user.id]) return i.reply(eph('T\'as deja choisi.'));
 
+    // Tout ce bloc est synchrone : un seul des deux joueurs peut declencher la fin
     g.choices[i.user.id] = choice;
-    await i.reply(eph('Tu as choisi ' + CF_EMOJI[choice] + ' (secret).'));
+    const c1 = g.choices[g.p1], c2 = g.choices[g.p2];
+    const both = !!(c1 && c2);
+    if (both) games.delete(gid);
 
-    if (!g.choices[g.p1] || !g.choices[g.p2]) {
-      await i.message.edit({
+    await i.deferUpdate();
+    await i.followUp(eph('Tu as choisi ' + CF_EMOJI[choice] + ' (secret).'));
+
+    if (!both) {
+      await i.editReply({
         embeds: [new EmbedBuilder()
           .setTitle('Chifoumi 1v1')
           .setDescription('Les deux joueurs doivent choisir leur main.')
           .addFields(
-            { name: 'Joueur 1', value: g.choices[g.p1] ? 'A choisi' : 'En attente...', inline: true },
-            { name: 'Joueur 2', value: g.choices[g.p2] ? 'A choisi' : 'En attente...', inline: true }
+            { name: 'Joueur 1', value: c1 ? 'A choisi' : 'En attente...', inline: true },
+            { name: 'Joueur 2', value: c2 ? 'A choisi' : 'En attente...', inline: true }
           )
           .setColor(0x5865F2)]
       }).catch(() => {});
       return;
     }
 
-    const c1 = g.choices[g.p1], c2 = g.choices[g.p2];
-    games.delete(gid);
-
     for (const t of ['1...', '1... 2...', '1... 2... 3 !']) {
-      await i.message.edit({ embeds: [emb('Chifoumi 1v1', t)], components: [] }).catch(() => {});
+      await i.editReply({ embeds: [emb('Chifoumi 1v1', t)], components: [] }).catch(() => {});
       await sleep(600);
     }
 
     const winnerId = c1 === c2 ? null : CF_WIN[c1] === c2 ? g.p1 : g.p2;
     const res = winnerId ? '<@' + winnerId + '> gagne !' : 'Egalite !';
-    await i.message.edit({
+    await i.editReply({
       embeds: [emb('Chifoumi 1v1',
         '<@' + g.p1 + '> : ' + CF_EMOJI[c1] + ' **' + c1 + '**\n<@' + g.p2 + '> : ' + CF_EMOJI[c2] + ' **' + c2 + '**\n\n**' + res + '**',
         winnerId ? 0x57F287 : 0xFFD700)],
@@ -447,9 +470,10 @@ async function cmdBlackjack(i) {
 
   if (handTot(g.ph) === 21) {
     g.done = true;
+    if (handTot(g.dh) === 21) return i.reply({ embeds: [bjEmbed(g, 'Blackjack des deux cotes, egalite.', 0xFFD700)] });
     return i.reply({ embeds: [bjEmbed(g, 'Blackjack ! Tu gagnes !', 0x57F287)] });
   }
-  games.set(gid, g);
+  setGame(gid, g);
   await i.reply({ embeds: [bjEmbed(g)], components: bjRows(gid) });
 }
 
@@ -524,7 +548,7 @@ async function cmdMines(i) {
 
   const gid = 'mines_' + i.user.id + '_' + Date.now();
   const g = { grid, revealed: Array(total).fill(false), nbombs, safe: 0, totalSafe: total - nbombs, uid: i.user.id };
-  games.set(gid, g);
+  setGame(gid, g);
   await i.reply({ embeds: [minesEmbed(g)], components: minesRows(gid, g, false) });
 }
 
@@ -620,7 +644,7 @@ async function cmdRoulette(i) {
 
   const result = Math.floor(Math.random() * 37);
   const gid = 'rlt_' + i.user.id + '_' + Date.now();
-  games.set(gid, { num: result, color: rouletteColor(result), pari, uid: i.user.id });
+  setGame(gid, { num: result, color: rouletteColor(result), pari, uid: i.user.id });
 
   await i.reply({
     embeds: [emb('Roulette Casino', 'Ton pari : **' + pari + '**\n\nClique pour lancer la roue !', 0xED4245)],
@@ -666,11 +690,16 @@ async function handleRouletteBtn(i, id) {
 }
 
 // CRASH
+// Le multiplicateur monte toutes les 2 secondes. Il faut encaisser avant le crash.
+// Les mises a jour passent par le webhook de la commande (marche aussi en MP / hors serveur).
+const round2 = n => Math.round(n * 100) / 100;
+
 async function cmdCrash(i) {
-  const crashAt = Math.max(1.1, parseFloat((1 / (Math.random() * 0.95 + 0.05)).toFixed(2)));
+  // Point de crash : souvent bas, parfois tres haut (plafonne a x50)
+  const crashAt = round2(Math.min(50, Math.max(1.2, 0.97 / (1 - Math.random()))));
   const gid = 'crash_' + i.user.id + '_' + Date.now();
-  const g = { crashAt, current: 1.0, uid: i.user.id, active: true, interval: null, msg: null };
-  games.set(gid, g);
+  const g = { crashAt, current: 1.0, uid: i.user.id, active: true, pending: Promise.resolve() };
+  setGame(gid, g);
 
   await i.reply({
     embeds: [crashEmbed(g)],
@@ -678,52 +707,62 @@ async function cmdCrash(i) {
       new ButtonBuilder().setCustomId('crash_cashout_' + gid).setLabel('💰 Encaisser').setStyle(ButtonStyle.Success)
     )]
   });
-  g.msg = await i.fetchReply();
 
-  g.interval = setInterval(async () => {
-    if (!g.active) return clearInterval(g.interval);
-    g.current = parseFloat((g.current + 0.1 + Math.random() * 0.15).toFixed(2));
+  crashLoop(i, g, gid);
+}
+
+async function crashLoop(i, g, gid) {
+  let fails = 0;
+  for (let tick = 0; tick < 150 && g.active; tick++) {
+    await sleep(2000);
+    if (!g.active) return;
+
+    g.current = round2(Math.max(g.current + 0.01, g.current * (1.08 + Math.random() * 0.12)));
 
     if (g.current >= g.crashAt) {
       g.active = false;
-      clearInterval(g.interval);
       games.delete(gid);
-      await g.msg.edit({
+      g.pending = i.editReply({
         embeds: [emb('CRASH !', 'La courbe s\'est ecrasee a **x' + g.crashAt.toFixed(2) + '** !\nTu n\'as pas encaisse a temps.', 0xED4245)],
         components: []
       }).catch(() => {});
-    } else {
-      await g.msg.edit({ embeds: [crashEmbed(g)] }).catch(() => {
-        g.active = false;
-        clearInterval(g.interval);
-        games.delete(gid);
-      });
+      return g.pending;
     }
-  }, 1500);
+
+    g.pending = i.editReply({ embeds: [crashEmbed(g)] }).then(() => { fails = 0; }).catch(() => { fails++; });
+    await g.pending;
+    if (fails >= 3) { g.active = false; games.delete(gid); return; }
+  }
+  // Securite : partie trop longue
+  if (g.active) { g.active = false; games.delete(gid); }
 }
 
 function crashEmbed(g) {
+  // Barre sur une echelle fixe (x1 a x10), elle ne revele pas le point de crash
   const max = 10;
-  const filled = Math.min(max, Math.floor((g.current / Math.min(g.crashAt, 10)) * max));
+  const filled = Math.max(0, Math.min(max, Math.floor(Math.log10(Math.max(g.current, 1)) * max)));
   const bar = '█'.repeat(filled) + '░'.repeat(max - filled);
   return emb('Crash',
-    '```\n[' + bar + ']\n```\n**x' + g.current.toFixed(2) + '**\n\nEncaisse avant que ca crash !',
+    '```\n[' + bar + ']\n```\n📈 **x' + g.current.toFixed(2) + '**\n\nEncaisse avant que ca crash !',
     g.current < 2 ? 0x57F287 : g.current < 5 ? 0xFEE75C : 0xED4245);
 }
 
 async function handleCrash(i, id) {
   const gid = id.replace('crash_cashout_', '');
   const g   = games.get(gid);
-  if (!g || !g.active) return i.reply(eph('Trop tard, ca a deja crashe !'));
+  if (!g || !g.active) return i.reply(eph('Cette partie est terminee (crash ou deja encaisse).'));
   if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
 
+  // On fige la partie tout de suite, puis on attend la mise a jour en cours pour ne pas se faire ecraser
   g.active = false;
-  clearInterval(g.interval);
   games.delete(gid);
+  const value = g.current;
 
-  await i.update({
-    embeds: [emb('Encaisse a x' + g.current.toFixed(2),
-      'Tu as encaisse a **x' + g.current.toFixed(2) + '** !\nLe crash etait prevu a **x' + g.crashAt.toFixed(2) + '**.', 0x57F287)],
+  await i.deferUpdate();
+  await g.pending;
+  await i.editReply({
+    embeds: [emb('Encaisse a x' + value.toFixed(2),
+      'Tu as encaisse a **x' + value.toFixed(2) + '** !\nLe crash etait prevu a **x' + g.crashAt.toFixed(2) + '**.', 0x57F287)],
     components: []
   });
 }
@@ -735,7 +774,7 @@ async function cmdDiceDuel(i) {
   if (opp.id === i.user.id) return i.reply(eph('Tu peux pas te defier toi-meme.'));
 
   const gid = 'dd_' + i.user.id + '_' + Date.now();
-  games.set(gid, { p1: i.user.id, p2: opp.id, rolled: {} });
+  setGame(gid, { p1: i.user.id, p2: opp.id, rolled: {} });
 
   await i.reply({
     embeds: [new EmbedBuilder()
@@ -759,13 +798,18 @@ async function handleDiceDuel(i, id) {
   if (i.user.id !== g.p1 && i.user.id !== g.p2) return i.reply(eph('T\'es pas dans ce duel.'));
   if (g.rolled[i.user.id]) return i.reply(eph('T\'as deja lance ton de.'));
 
-  g.rolled[i.user.id] = Math.floor(Math.random() * 6) + 1;
-  await i.reply(eph('Tu as lance ton de : **' + g.rolled[i.user.id] + '**'));
-
+  // Bloc synchrone : un seul des deux joueurs peut declencher la fin
+  const roll = Math.floor(Math.random() * 6) + 1;
+  g.rolled[i.user.id] = roll;
   const r1 = g.rolled[g.p1], r2 = g.rolled[g.p2];
+  const both = !!(r1 && r2);
+  if (both) games.delete(gid);
 
-  if (!r1 || !r2) {
-    await i.message.edit({
+  await i.deferUpdate();
+  await i.followUp(eph('Tu as lance ton de : **' + roll + '**'));
+
+  if (!both) {
+    await i.editReply({
       embeds: [new EmbedBuilder()
         .setTitle('Duel de Des')
         .setDescription('En attente des deux joueurs...')
@@ -778,9 +822,8 @@ async function handleDiceDuel(i, id) {
     return;
   }
 
-  games.delete(gid);
   const winnerId = r1 > r2 ? g.p1 : r2 > r1 ? g.p2 : null;
-  await i.message.edit({
+  await i.editReply({
     embeds: [emb('Duel de Des',
       '<@' + g.p1 + '> : 🎲 **' + r1 + '**\n<@' + g.p2 + '> : 🎲 **' + r2 + '**\n\n**' + (winnerId ? '<@' + winnerId + '> gagne !' : 'Egalite !') + '**',
       winnerId ? 0x57F287 : 0xFFD700)],
@@ -805,7 +848,7 @@ async function cmdPendu(i) {
   const mot = pick(PENDU_MOTS);
   const gid = 'pendu_' + i.user.id + '_' + Date.now();
   const g = { mot, tries: 0, found: new Set(), uid: i.user.id };
-  games.set(gid, g);
+  setGame(gid, g);
   await i.reply({ embeds: [penduEmbed(g)], components: penduRows(gid, g) });
 }
 
@@ -868,7 +911,7 @@ async function cmdTicTacToe(i) {
 
   const gid = 'ttt_' + i.user.id + '_' + Date.now();
   const g = { board: Array(9).fill(null), turn: i.user.id, p1: i.user.id, p2: opp.id, sym: { [i.user.id]: '❌', [opp.id]: '⭕' } };
-  games.set(gid, g);
+  setGame(gid, g);
   await i.reply({ embeds: [tttEmbed(g)], components: tttRows(gid, g) });
 }
 
@@ -924,7 +967,7 @@ async function cmdMemory(i) {
   const pairs = shuffle([...MEM_EMOJIS, ...MEM_EMOJIS]);
   const gid = 'mem_' + i.user.id + '_' + Date.now();
   const g = { pairs, matched: Array(16).fill(false), flipped: [], moves: 0, uid: i.user.id, locked: false };
-  games.set(gid, g);
+  setGame(gid, g);
   await i.reply({ embeds: [memEmbed(g)], components: memRows(gid, g) });
 }
 
@@ -981,7 +1024,7 @@ async function handleMemory(i, id) {
       if (!games.has(gid)) return;
       g.flipped = [];
       g.locked  = false;
-      await i.message.edit({ embeds: [memEmbed(g)], components: memRows(gid, g) }).catch(() => {});
+      await i.editReply({ embeds: [memEmbed(g)], components: memRows(gid, g) }).catch(() => {});
     }, 1500);
     return;
   }
@@ -991,6 +1034,8 @@ async function handleMemory(i, id) {
 // UNO
 // Message public avec un bouton "Cartes" que seul le joueur dont c'est le tour peut utiliser.
 // Il recoit alors un message prive (visible que par lui) avec ses cartes et les boutons pour jouer.
+// Mirage peut ajouter des joueurs non WL avec le bouton "Ajouter un joueur" : ils peuvent jouer
+// au UNO meme sans pouvoir utiliser de commande.
 const UNO_COLORS = ['🔴','🔵','🟢','🟡'];
 const UNO_VALS   = ['0','1','2','3','4','5','6','7','8','9','Passe','Reverse','+2'];
 const UNO_BLUE   = 0x3498DB;
@@ -1028,10 +1073,30 @@ function unoDraw(g, n) {
   return out;
 }
 
+// Modifie le message public de la partie.
+// 1) via la derniere interaction faite sur ce message (marche en MP et hors serveur, 15 min de validite)
+// 2) sinon via le bot (marche si le bot a acces au salon)
+async function pushPublic(g, payload) {
+  if (g.hook) {
+    try { await g.hook.editReply(payload); return; } catch {}
+  }
+  if (g.msg) {
+    try { await g.msg.edit(payload); return; } catch (e) { console.error('UNO edit :', e.message); }
+  }
+}
+
+const unoRefresh = (g, gid) => pushPublic(g, { embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+
 function unoLobbyEmbed(g) {
   const list = g.players.map((p, k) => (k === 0 ? '👑' : '•') + ' <@' + p + '>').join('\n');
-  return emb('UNO Lobby', 'Joueurs (' + g.players.length + '/6) :\n' + list + '\n\nSeul Mirage peut lancer la partie.');
+  return emb('UNO Lobby', 'Joueurs (' + g.players.length + '/6) :\n' + list + '\n\nMirage peut ajouter des joueurs et lancer la partie.');
 }
+
+const unoLobbyRows = gid => [new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId('uno_join_' + gid).setLabel('Rejoindre').setStyle(ButtonStyle.Success),
+  new ButtonBuilder().setCustomId('uno_addbtn_' + gid).setLabel('Ajouter un joueur').setStyle(ButtonStyle.Secondary),
+  new ButtonBuilder().setCustomId('uno_start_' + gid).setLabel('Lancer').setStyle(ButtonStyle.Primary),
+)];
 
 function unoGameEmbed(g) {
   const lines = g.players.map((pid, k) => {
@@ -1050,10 +1115,6 @@ function unoGameEmbed(g) {
 const unoPublicRows = gid => [new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId('uno_cards_' + gid).setLabel('🃏 Cartes').setStyle(ButtonStyle.Primary)
 )];
-
-async function unoRefresh(g, gid) {
-  await g.msg.edit({ embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) }).catch(e => console.error('UNO edit :', e.message));
-}
 
 // Message prive : cartes + boutons pour jouer
 function unoHandReply(gid, g) {
@@ -1094,16 +1155,10 @@ function unoColorReply(gid) {
 async function cmdUno(i) {
   if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer un UNO.'));
   const gid = 'uno_' + i.user.id + '_' + Date.now();
-  const g = { phase: 'lobby', players: [i.user.id], hands: {}, deck: [], discard: [], turn: 0, direction: 1, msg: null };
-  games.set(gid, g);
-  await i.reply({
-    embeds: [unoLobbyEmbed(g)],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('uno_join_' + gid).setLabel('Rejoindre').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('uno_start_' + gid).setLabel('Lancer (Mirage seulement)').setStyle(ButtonStyle.Primary),
-    )]
-  });
-  g.msg = await i.fetchReply();
+  const g = { phase: 'lobby', players: [i.user.id], hands: {}, deck: [], discard: [], turn: 0, direction: 1, hook: i, msg: null };
+  setGame(gid, g);
+  await i.reply({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(gid) });
+  try { g.msg = await i.fetchReply(); } catch {}
 }
 
 function unoApplyEffect(g, card) {
@@ -1126,25 +1181,50 @@ function unoNextTurn(g) {
   delete g.skipNext;
 }
 
+const unoGone = (i, txt = 'Partie introuvable.') => i.update({ embeds: [emb('UNO', txt, UNO_BLUE)], components: [] });
+
 async function handleUnoButton(i, id) {
   const parts  = id.split('_');
   const action = parts[1];
+  const uid    = i.user.id;
 
-  // Lobby
+  // Lobby : rejoindre (WL seulement, les autres sont ajoutes par Mirage)
   if (action === 'join') {
     const g = games.get(parts.slice(2).join('_'));
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
-    if (g.players.includes(i.user.id)) return i.reply(eph('T\'es deja dans la partie.'));
+    if (!isWL(uid)) return i.reply(eph('Demande a Mirage de t\'ajouter a la partie.'));
+    if (g.players.includes(uid)) return i.reply(eph('T\'es deja dans la partie.'));
     if (g.players.length >= 6) return i.reply(eph('Partie pleine.'));
-    g.players.push(i.user.id);
-    return i.update({ embeds: [unoLobbyEmbed(g)], components: i.message.components });
+    g.players.push(uid);
+    g.t = Date.now();
+    await i.update({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(parts.slice(2).join('_')) });
+    g.hook = i;
+    return;
+  }
+
+  // Lobby : Mirage ajoute des joueurs (WL ou non)
+  if (action === 'addbtn') {
+    const gid = parts.slice(2).join('_');
+    const g   = games.get(gid);
+    if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
+    if (uid !== OWNER_ID) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
+    const free = 6 - g.players.length;
+    if (free <= 0) return i.reply(eph('Partie pleine.'));
+    return i.reply({
+      content: 'Choisis les joueurs a ajouter (WL ou non).',
+      components: [new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder().setCustomId('uno_add_' + gid).setPlaceholder('Choisir des joueurs...')
+          .setMinValues(1).setMaxValues(Math.min(5, free))
+      )],
+      flags: EPH
+    });
   }
 
   if (action === 'start') {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
-    if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer.'));
+    if (uid !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer.'));
     if (g.players.length < 2) return i.reply(eph('Il faut au moins 2 joueurs.'));
 
     g.deck  = newUnoDeck();
@@ -1155,8 +1235,11 @@ async function handleUnoButton(i, id) {
     g.discard = [first];
     g.turn = 0;
     g.direction = 1;
+    g.t = Date.now();
+    await i.update({ embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+    g.hook = i;
     g.msg = i.message;
-    return i.update({ embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+    return;
   }
 
   // Bouton public "Cartes" : seulement le joueur dont c'est le tour
@@ -1164,21 +1247,28 @@ async function handleUnoButton(i, id) {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
     if (!g || g.phase !== 'game') return i.reply(eph('Partie introuvable.'));
-    if (!g.players.includes(i.user.id)) return i.reply(eph('T\'es pas dans cette partie.'));
-    if (i.user.id !== g.players[g.turn]) return i.reply(eph('C\'est pas ton tour.'));
-    if (g.pendingWild) return i.reply({ ...unoColorReply(gid), flags: EPH });
-    return i.reply({ ...unoHandReply(gid, g), flags: EPH });
+    if (!g.players.includes(uid)) return i.reply(eph('T\'es pas dans cette partie.'));
+    if (uid !== g.players[g.turn]) return i.reply(eph('C\'est pas ton tour.'));
+
+    g.t = Date.now();
+    // On acquitte le clic sans toucher au message public (ca garde un lien valide vers lui),
+    // puis on envoie la main en message prive.
+    await i.deferUpdate();
+    g.hook = i;
+    const reply = g.pendingWild ? unoColorReply(gid) : unoHandReply(gid, g);
+    return i.followUp({ ...reply, flags: EPH });
   }
 
   // Boutons du message prive
   if (action === 'draw') {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
-    if (!g || g.phase !== 'game') return i.update({ embeds: [emb('UNO', 'Partie introuvable.', UNO_BLUE)], components: [] });
-    if (i.user.id !== g.players[g.turn] || g.pendingWild) return i.update({ embeds: [emb('UNO', 'Ce n\'est plus ton tour.', UNO_BLUE)], components: [] });
+    if (!g || g.phase !== 'game') return unoGone(i);
+    if (uid !== g.players[g.turn] || g.pendingWild) return unoGone(i, 'Ce n\'est plus ton tour.');
 
+    g.t = Date.now();
     const [card] = unoDraw(g, 1);
-    g.hands[i.user.id].push(card);
+    g.hands[uid].push(card);
     unoNextTurn(g);
     await i.update({ embeds: [emb('Tu as pioche', 'Tu as pioche **' + unoStr(card) + '**.\nTon tour est termine.', UNO_BLUE)], components: [] });
     return unoRefresh(g, gid);
@@ -1188,15 +1278,15 @@ async function handleUnoButton(i, id) {
     const cardIdx = parseInt(parts[parts.length - 1]);
     const gid     = parts.slice(2, parts.length - 1).join('_');
     const g       = games.get(gid);
-    if (!g || g.phase !== 'game') return i.update({ embeds: [emb('UNO', 'Partie introuvable.', UNO_BLUE)], components: [] });
-    if (i.user.id !== g.players[g.turn] || g.pendingWild) return i.update({ embeds: [emb('UNO', 'Ce n\'est plus ton tour.', UNO_BLUE)], components: [] });
+    if (!g || g.phase !== 'game') return unoGone(i);
+    if (uid !== g.players[g.turn] || g.pendingWild) return unoGone(i, 'Ce n\'est plus ton tour.');
 
-    const pid  = i.user.id;
-    const hand = g.hands[pid];
+    const hand = g.hands[uid];
     const card = hand[cardIdx];
-    if (!card) return i.update({ embeds: [emb('UNO', 'Carte invalide, rouvre ta main avec Cartes.', UNO_BLUE)], components: [] });
-    if (!unoCanPlay(card, unoTop(g))) return i.update({ embeds: [emb('UNO', 'Tu peux pas jouer cette carte, rouvre ta main avec Cartes.', UNO_BLUE)], components: [] });
+    if (!card) return unoGone(i, 'Carte invalide, rouvre ta main avec Cartes.');
+    if (!unoCanPlay(card, unoTop(g))) return unoGone(i, 'Tu peux pas jouer cette carte, rouvre ta main avec Cartes.');
 
+    g.t = Date.now();
     hand.splice(cardIdx, 1);
     g.discard.push(card);
 
@@ -1204,12 +1294,12 @@ async function handleUnoButton(i, id) {
     if (hand.length === 0) {
       games.delete(gid);
       await i.update({ embeds: [emb('UNO', 'Tu as joue **' + unoStr(card) + '**, ta derniere carte !', UNO_BLUE)], components: [] });
-      return g.msg.edit({ embeds: [emb('UNO termine !', '<@' + pid + '> a joue sa derniere carte et remporte la partie !', 0x57F287)], components: [] }).catch(() => {});
+      return pushPublic(g, { embeds: [emb('UNO termine !', '<@' + uid + '> a joue sa derniere carte et remporte la partie !', 0x57F287)], components: [] });
     }
 
     // Joker : il faut choisir la couleur
     if (card.wild) {
-      g.pendingWild = { card, pid };
+      g.pendingWild = { card, pid: uid };
       await i.update(unoColorReply(gid));
       return unoRefresh(g, gid);
     }
@@ -1224,17 +1314,39 @@ async function handleUnoButton(i, id) {
 async function handleUnoColor(i, id) {
   const gid = id.replace('uno_color_', '');
   const g   = games.get(gid);
-  if (!g || !g.pendingWild) return i.update({ embeds: [emb('UNO', 'Rien a choisir pour le moment.', UNO_BLUE)], components: [] });
+  if (!g || !g.pendingWild) return unoGone(i, 'Rien a choisir pour le moment.');
   if (i.user.id !== g.pendingWild.pid) return i.reply(eph('C\'est pas ton choix.'));
 
   const color = i.values[0];
   const card  = g.pendingWild.card;
   unoTop(g).c = color;
   delete g.pendingWild;
+  g.t = Date.now();
   unoApplyEffect(g, card);
   unoNextTurn(g);
   await i.update({ embeds: [emb('Couleur choisie', 'Tu as joue **' + card.v + '** et choisi ' + color + '.', UNO_BLUE)], components: [] });
   return unoRefresh(g, gid);
+}
+
+// Mirage choisit les joueurs a ajouter (menu utilisateurs)
+async function handleUnoAdd(i, id) {
+  const gid = id.replace('uno_add_', '');
+  const g   = games.get(gid);
+  if (!g || g.phase !== 'lobby') return i.update({ content: 'Ce lobby n\'existe plus.', components: [] });
+  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
+
+  const added = [], skipped = [];
+  for (const u of i.users.values()) {
+    if (u.bot || g.players.includes(u.id) || g.players.length >= 6) { skipped.push(u); continue; }
+    g.players.push(u.id);
+    added.push(u);
+  }
+  g.t = Date.now();
+
+  let txt = added.length ? 'Ajoutes : ' + added.map(u => '<@' + u.id + '>').join(', ') + '.' : 'Personne d\'ajoute.';
+  if (skipped.length) txt += '\nIgnores (bot, deja dans la partie ou partie pleine) : ' + skipped.map(u => '<@' + u.id + '>').join(', ') + '.';
+  await i.update({ content: txt, components: [] });
+  return pushPublic(g, { embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(gid) });
 }
 
 client.login(process.env.TOKEN);
