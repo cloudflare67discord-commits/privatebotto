@@ -191,47 +191,52 @@ async function cmdSay(i) {
   }
 }
 
-// WAKEUP : pendant 30 secondes, envoie des MP en rafale, aussi vite que Discord l'autorise (WL seulement)
-// discord.js gere tout seul les limites de debit : il envoie le plus vite possible puis patiente quand il faut.
-const wakeBusy = new Map();
-const WAKE_DURATION = 30 * 1000;
-const WAKE_COOLDOWN = 2 * 60 * 1000;
-const WAKE_MAX = 200;
+// WAKEUP : pendant 30 secondes, 5 envois en parallele (un MP par seconde chacun) vers la cible (WL seulement).
+// Si la limite de debit de Discord est atteinte, discord.js patiente tout seul avant de renvoyer.
+const wakeStops = new Map();            // id cible -> { stop: bool }, une seule rafale a la fois par personne
+const WAKE_DURATION    = 30 * 1000;
+const WAKE_CONCURRENCY = 5;
+const WAKE_INTERVAL    = 1000;
 
 async function cmdWakeup(i) {
-  const target = i.options.getUser('user');
+  const target  = i.options.getUser('user');
+  const custom  = i.options.getString('message');
 
   if (target.bot) return i.reply(eph('Impossible de reveiller un bot.'));
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
+  if (wakeStops.has(target.id)) return i.reply(eph('Un wakeup est deja en cours sur <@' + target.id + '>.'));
 
-  const until = wakeBusy.get(target.id) || 0;
-  if (Date.now() < until) {
-    return i.reply(eph('Cette personne a deja ete reveillee, attends ' + Math.ceil((until - Date.now()) / 1000) + 's.'));
-  }
-  wakeBusy.set(target.id, Date.now() + WAKE_DURATION + WAKE_COOLDOWN);
+  let dm;
+  try { dm = await target.createDM(); }
+  catch { return i.reply(eph('Impossible d\'ecrire a <@' + target.id + '> (MP fermes ?).')); }
 
-  await i.deferReply({ flags: EPH });
+  await i.reply(eph('Wakeup lance.'));
 
-  const contenu = 'Réveille-toi ! C\'est <@' + i.user.id + '> qui te l\'ordonne.';
-  const payload = { content: contenu, allowedMentions: { users: [i.user.id] } };
-  const start = Date.now();
-  let sent = 0, failed = false;
+  const msg = custom || 'Réveille-toi ! C\'est <@' + i.user.id + '> qui te l\'ordonne.';
+  const payload = { content: msg, allowedMentions: custom ? { parse: ['users'] } : { users: [i.user.id] } };
+  const state = { stop: false };
+  wakeStops.set(target.id, state);
+  let sent = 0;
 
-  try {
-    const dm = await target.createDM();
-    while (Date.now() - start < WAKE_DURATION && sent < WAKE_MAX) {
-      await dm.send(payload);
-      sent++;
+  async function worker() {
+    while (!state.stop) {
+      try {
+        await dm.send(payload);
+        sent++;
+      } catch (e) {
+        // MP fermes ou bot bloque (50007) : inutile d'insister
+        if (e && (e.code === 50007 || e.status === 403)) { state.stop = true; break; }
+      }
+      await sleep(WAKE_INTERVAL);
     }
-  } catch {
-    failed = true; // MP fermes ou bot bloque
   }
-  wakeBusy.set(target.id, Date.now() + WAKE_COOLDOWN);
 
-  const secs = Math.round((Date.now() - start) / 1000);
-  await i.editReply(failed && sent === 0
-    ? 'Impossible d\'envoyer des MP a <@' + target.id + '> (MP fermes ou bot bloque ?).'
-    : sent + ' MP envoyes a <@' + target.id + '> en ' + secs + 's' + (failed ? ' (arrete : MP fermes ou bloques ?)' : '') + '.');
+  const timer = setTimeout(() => { state.stop = true; }, WAKE_DURATION);
+  await Promise.all(Array.from({ length: WAKE_CONCURRENCY }, worker));
+  clearTimeout(timer);
+  wakeStops.delete(target.id);
+
+  await i.editReply(sent + ' MP envoyes a <@' + target.id + '>.').catch(() => {});
 }
 
 // 8BALL
