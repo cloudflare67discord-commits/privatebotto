@@ -86,6 +86,8 @@ async function handleCommand(i) {
   switch (i.commandName) {
     case 'wl':        return cmdWL(i);
     case 'mp':        return cmdMP(i);
+    case 'say':       return cmdSay(i);
+    case 'wakeup':    return cmdWakeup(i);
     case '8ball':     return cmd8Ball(i);
     case 'defi':      return cmdDefi(i);
     case 'chifoumi':  return cmdChifoumi(i);
@@ -168,6 +170,68 @@ async function cmdMP(i) {
   } catch {
     await i.reply(eph('Impossible d\'envoyer un MP a <@' + target.id + '> (DMs fermes ?).'));
   }
+}
+
+// SAY : le bot dit quelque chose
+// Les mentions @everyone / @here / roles sont bloquees, seules les mentions de personnes passent.
+async function cmdSay(i) {
+  const texte = i.options.getString('message');
+  const allowedMentions = { parse: ['users'] };
+
+  // En MP (ou groupe) : on repond directement a la commande, publiquement
+  if (!i.guildId) return i.reply({ content: texte, allowedMentions });
+
+  // Sur un serveur : le bot envoie dans le salon, toi tu recois juste une confirmation privee
+  try {
+    await i.channel.send({ content: texte, allowedMentions });
+    await i.reply(eph('Message envoye.'));
+  } catch {
+    // Le bot n'a pas acces au salon : reponse publique de la commande
+    await i.reply({ content: texte, allowedMentions });
+  }
+}
+
+// WAKEUP : pendant 30 secondes, envoie des MP en rafale, aussi vite que Discord l'autorise (WL seulement)
+// discord.js gere tout seul les limites de debit : il envoie le plus vite possible puis patiente quand il faut.
+const wakeBusy = new Map();
+const WAKE_DURATION = 30 * 1000;
+const WAKE_COOLDOWN = 2 * 60 * 1000;
+const WAKE_MAX = 200;
+
+async function cmdWakeup(i) {
+  const target = i.options.getUser('user');
+
+  if (target.bot) return i.reply(eph('Impossible de reveiller un bot.'));
+  if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
+
+  const until = wakeBusy.get(target.id) || 0;
+  if (Date.now() < until) {
+    return i.reply(eph('Cette personne a deja ete reveillee, attends ' + Math.ceil((until - Date.now()) / 1000) + 's.'));
+  }
+  wakeBusy.set(target.id, Date.now() + WAKE_DURATION + WAKE_COOLDOWN);
+
+  await i.deferReply({ flags: EPH });
+
+  const contenu = 'Réveille-toi ! C\'est <@' + i.user.id + '> qui te l\'ordonne.';
+  const payload = { content: contenu, allowedMentions: { users: [i.user.id] } };
+  const start = Date.now();
+  let sent = 0, failed = false;
+
+  try {
+    const dm = await target.createDM();
+    while (Date.now() - start < WAKE_DURATION && sent < WAKE_MAX) {
+      await dm.send(payload);
+      sent++;
+    }
+  } catch {
+    failed = true; // MP fermes ou bot bloque
+  }
+  wakeBusy.set(target.id, Date.now() + WAKE_COOLDOWN);
+
+  const secs = Math.round((Date.now() - start) / 1000);
+  await i.editReply(failed && sent === 0
+    ? 'Impossible d\'envoyer des MP a <@' + target.id + '> (MP fermes ou bot bloque ?).'
+    : sent + ' MP envoyes a <@' + target.id + '> en ' + secs + 's' + (failed ? ' (arrete : MP fermes ou bloques ?)' : '') + '.');
 }
 
 // 8BALL
