@@ -16,6 +16,16 @@ const commands = [
     .addStringOption(o => o.setName('message').setDescription('Message').setRequired(true)),
 
   new SlashCommandBuilder()
+    .setName('say')
+    .setDescription('Faire dire quelque chose au bot')
+    .addStringOption(o => o.setName('message').setDescription('Ce que le bot doit dire').setRequired(true).setMaxLength(2000)),
+
+  new SlashCommandBuilder()
+    .setName('wakeup')
+    .setDescription('Réveiller quelqu\'un : rafale de MP pendant 30 secondes')
+    .addUserOption(o => o.setName('user').setDescription('Qui réveiller').setRequired(true)),
+
+  new SlashCommandBuilder()
     .setName('8ball')
     .setDescription('Boule magique')
     .addStringOption(o => o.setName('question').setDescription('Ta question').setRequired(true)),
