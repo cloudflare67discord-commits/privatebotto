@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { REST, Routes, SlashCommandBuilder } = require('discord.js');
+const { REST, Routes, SlashCommandBuilder, ApplicationIntegrationType, InteractionContextType } = require('discord.js');
 
 const commands = [
   new SlashCommandBuilder()
@@ -65,7 +65,12 @@ const commands = [
 
   new SlashCommandBuilder().setName('pendu').setDescription('Jeu du pendu solo'),
   new SlashCommandBuilder().setName('memory').setDescription('Jeu de mémoire, trouve les 8 paires'),
-].map(c => c.toJSON());
+]
+  // Utilisables partout : serveurs, MP avec le bot, MP / groupes entre amis (installation sur le compte, comme Koya)
+  .map(c => c
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
+    .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel)
+    .toJSON());
 
 const rest = new REST().setToken(process.env.TOKEN);
 
