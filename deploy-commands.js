@@ -22,8 +22,9 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('wakeup')
-    .setDescription('Réveiller quelqu\'un : rafale de MP pendant 30 secondes')
-    .addUserOption(o => o.setName('user').setDescription('Qui réveiller').setRequired(true)),
+    .setDescription('Réveiller quelqu\'un : MP pendant 30 secondes')
+    .addUserOption(o => o.setName('user').setDescription('Le membre à wakeup').setRequired(true))
+    .addStringOption(o => o.setName('message').setDescription('Message personnalisé (optionnel)').setRequired(false).setMaxLength(2000)),
 
   new SlashCommandBuilder()
     .setName('8ball')
