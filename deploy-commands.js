@@ -5,8 +5,8 @@ const commands = [
   new SlashCommandBuilder()
     .setName('wl')
     .setDescription('Gérer la whitelist (Owner seulement)')
-    .addSubcommand(s => s.setName('add').setDescription('Ajouter un membre à la WL').addUserOption(o => o.setName('user').setDescription('Utilisateur').setRequired(true)))
-    .addSubcommand(s => s.setName('remove').setDescription('Retirer un membre de la WL').addUserOption(o => o.setName('user').setDescription('Utilisateur').setRequired(true)))
+    .addSubcommand(s => s.setName('add').setDescription('Ajouter un membre à la WL').addStringOption(o => o.setName('user').setDescription('Membre du serveur (sans la WL)').setRequired(true).setAutocomplete(true)))
+    .addSubcommand(s => s.setName('remove').setDescription('Retirer un membre de la WL').addStringOption(o => o.setName('user').setDescription('Membre de la WL').setRequired(true).setAutocomplete(true)))
     .addSubcommand(s => s.setName('list').setDescription('Voir la liste WL')),
 
   new SlashCommandBuilder()
