@@ -155,6 +155,7 @@ async function handleCommand(i) {
     case 'wl':     return cmdWL(i);
     case 'mp':     return cmdMP(i);
     case 'say':    return cmdSay(i);
+    case 'insultes': return cmdInsultes(i);
     case 'wakeup': return cmdWakeup(i);
     case 'defi':   return cmdDefi(i);
     case 'uno':    return cmdUno(i);
@@ -221,7 +222,62 @@ async function wlName(id) {
   return name;
 }
 
-// Autocompletion de /wl add (membres du serveur qui n'ont pas la WL) et /wl remove (membres WL)
+// SCAN DES MEMBRES DU SERVEUR
+// Recupere TOUS les membres du serveur (meme ceux qui n'ont pas acces au salon), par pages de 1000.
+// La liste est gardee 5 minutes en memoire pour que l'autocompletion reste rapide (limite Discord : 3 s).
+const memberCache = new Map(); // guildId -> { t, list: [{id, name, username, bot}], loading }
+const MEMBER_TTL = 5 * 60 * 1000;
+
+function scanGuildMembers(guild) {
+  const c = memberCache.get(guild.id) || { t: 0, list: [], loading: null };
+  memberCache.set(guild.id, c);
+  if (c.loading) return c.loading;
+  c.loading = (async () => {
+    const out = [];
+    let after = '0';
+    for (let page = 0; page < 30; page++) {
+      const batch = await guild.members.list({ limit: 1000, after });
+      if (!batch.size) break;
+      for (const m of batch.values()) out.push({ id: m.id, name: m.displayName, username: m.user.username, bot: m.user.bot });
+      after = batch.lastKey();
+      if (batch.size < 1000) break;
+    }
+    c.list = out;
+    c.t = Date.now();
+  })().catch(e => console.error('Scan des membres impossible :', e.message))
+      .finally(() => { c.loading = null; });
+  return c.loading;
+}
+
+// Retourne les choix d'autocompletion : membres du serveur (sauf bots), avec option pour exclure la WL
+async function memberChoices(i, { excludeWL }) {
+  if (!i.guild) return [];
+  const typed = i.options.getFocused().toLowerCase().trim();
+  const c = memberCache.get(i.guild.id);
+  if (!c || Date.now() - c.t > MEMBER_TTL) await Promise.race([scanGuildMembers(i.guild), sleep(2200)]);
+
+  const map = new Map();
+  for (const m of (memberCache.get(i.guild.id)?.list || [])) map.set(m.id, m);
+
+  // Recherche directe par l'API pour etre sur de trouver quelqu'un meme si le scan complet n'a pas fini
+  if (typed) {
+    try {
+      const found = await Promise.race([i.guild.members.search({ query: typed, limit: 25 }), sleep(1200).then(() => null)]);
+      if (found) for (const m of found.values()) map.set(m.id, { id: m.id, name: m.displayName, username: m.user.username, bot: m.user.bot });
+    } catch {}
+  }
+  // Dernier recours : les membres connus du bot
+  if (!map.size) for (const m of i.guild.members.cache.values()) map.set(m.id, { id: m.id, name: m.displayName, username: m.user.username, bot: m.user.bot });
+
+  return [...map.values()]
+    .filter(m => !m.bot && (!excludeWL || !whitelist.has(m.id)))
+    .filter(m => !typed || m.name.toLowerCase().includes(typed) || m.username.toLowerCase().includes(typed) || m.id.includes(typed))
+    .sort((x, y) => x.name.localeCompare(y.name))
+    .slice(0, 25)
+    .map(m => ({ name: (m.name + ' (@' + m.username + ')').slice(0, 100), value: m.id }));
+}
+
+// /wl add : membres du serveur sans la WL. /wl remove : membres WL.
 async function wlAutocomplete(i) {
   if (i.user.id !== OWNER_ID) return i.respond([]);
   const sub   = i.options.getSubcommand(false);
@@ -235,32 +291,13 @@ async function wlAutocomplete(i) {
       .slice(0, 25)
       .map(e => ({ name: (e.name + ' (' + e.id + ')').slice(0, 100), value: e.id })));
   }
-
-  if (sub === 'add') {
-    if (!i.guild) return i.respond([]);
-    let members = [];
-    try {
-      // Scan du serveur par l'API (pas besoin d'intent dans le code), limite de 2,5 s pour les 3 s de Discord
-      const fetched = await Promise.race([
-        typed ? i.guild.members.search({ query: typed, limit: 100 }) : i.guild.members.list({ limit: 100 }),
-        sleep(2500).then(() => null),
-      ]);
-      members = fetched ? [...fetched.values()] : [...i.guild.members.cache.values()];
-    } catch (e) {
-      members = [...i.guild.members.cache.values()];
-    }
-    const choices = members
-      .filter(m => !m.user.bot && !whitelist.has(m.id))
-      .filter(m => !typed || m.displayName.toLowerCase().includes(typed) || m.user.username.toLowerCase().includes(typed) || m.id.includes(typed))
-      .slice(0, 25)
-      .map(m => ({ name: (m.displayName + ' (@' + m.user.username + ')').slice(0, 100), value: m.id }));
-    return i.respond(choices);
-  }
+  if (sub === 'add') return i.respond(await memberChoices(i, { excludeWL: true }));
   return i.respond([]);
 }
 
 async function handleAutocomplete(i) {
   if (i.commandName === 'wl') return wlAutocomplete(i);
+  if (i.commandName === 'insultes') return i.user.id === OWNER_ID ? i.respond(await memberChoices(i, { excludeWL: false })) : i.respond([]);
   if (!['mp', 'wakeup'].includes(i.commandName) || !isWL(i.user.id)) return i.respond([]);
   const typed = i.options.getFocused().toLowerCase().trim();
   const ids = [...whitelist].filter(id => id !== i.user.id);
@@ -496,6 +533,44 @@ async function cmdSay(i) {
     await i.reply(eph('Message envoye.'));
   } catch {
     // Le bot n'a pas acces au salon : reponse publique de la commande
+    await i.reply({ content: texte, allowedMentions });
+  }
+}
+
+// INSULTES : insultes bidon et rigolotes, Mirage seulement
+const INSULTES = [
+  'espèce de patate molle', 'gros cornichon périmé', 'sale baguette ramollie', 'tête de nouille trop cuite',
+  'espèce de grille-pain sous-marin', 'gros mollusque asthmatique', 'sale chaussette dépareillée',
+  'tête de brocoli vexé', 'espèce de pigeon en costard', 'gros ravioli triste', 'sale limace en vacances',
+  'espèce de poulpe sans wifi', 'tête de camembert coulant', 'gros caillou sans ambition',
+  'espèce de tongue mouillée', 'sale cactus rancunier', 'tête de pamplemousse fâché',
+  'espèce de poireau tout mou', 'gros hamster en burn-out', 'sale canard en plastique',
+  'espèce de tapis volant crevé', 'tête de saucisse sèche', 'gros nuage de fumée', 'sale cuillère à soupe',
+  'espèce de moule à gaufre', 'tête de météorite en retard', 'gros yaourt périmé', 'sale trottinette sans freins',
+  'espèce de boule de bowling vexée', 'tête de carotte déprimée', 'gros éponge qui pleure',
+  'sale serpillière en carton', 'espèce de lama sans permis', 'tête de pâquerette flétrie',
+  'gros sac de patates qui parle', 'sale frigo qui ronronne', 'espèce de cintre de travers',
+  'tête de bigorneau enrhumé', 'gros marshmallow fondu', 'sale radiateur en grève',
+  'espèce de crevette en tongs', 'tête de ballon dégonflé', 'gros pigeon voyageur perdu',
+  'sale bouilloire jalouse', 'espèce de sandwich triangle', 'tête de nain de jardin', 'gros croissant mou',
+  'sale paillasson philosophe', 'espèce de panda insomniaque', 'tête de tartiflette',
+];
+
+async function cmdInsultes(i) {
+  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut utiliser cette commande.'));
+  const target = await getTargetUser(i);
+  if (!target) return i.reply(eph(NO_TARGET));
+  if (target.bot) return i.reply(eph('Insulte pas un bot, il est gentil.'));
+
+  const texte = '<@' + target.id + '> ' + pick(INSULTES) + ' !';
+  const allowedMentions = { users: [target.id] };
+
+  // En MP / groupe : reponse directe. Sur un serveur : le bot ecrit dans le salon, toi tu as juste une confirmation privee.
+  if (!i.guildId) return i.reply({ content: texte, allowedMentions });
+  try {
+    await i.channel.send({ content: texte, allowedMentions });
+    await i.reply(eph('Insulte envoyée.'));
+  } catch {
     await i.reply({ content: texte, allowedMentions });
   }
 }
