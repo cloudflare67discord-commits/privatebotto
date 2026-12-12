@@ -33,6 +33,11 @@ const commands = [
     .addStringOption(o => o.setName('verite').setDescription('Ta question Vérité (vide = au hasard)').setRequired(false).setMaxLength(500))
     .addStringOption(o => o.setName('action').setDescription('Ton défi Action (vide = au hasard)').setRequired(false).setMaxLength(500)),
 
+  new SlashCommandBuilder()
+    .setName('insultes')
+    .setDescription('Envoyer une insulte bidon à quelqu\'un (Owner seulement)')
+    .addStringOption(o => o.setName('user').setDescription('Membre du serveur à insulter').setRequired(true).setAutocomplete(true)),
+
   new SlashCommandBuilder().setName('uno').setDescription('Lancer une partie de UNO (Owner seulement)'),
 ]
   // Utilisables partout : serveurs, MP avec le bot, MP / groupes entre amis (installation sur le compte)
