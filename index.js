@@ -167,10 +167,7 @@ async function handleButton(i) {
   if (id.startsWith('uno_')) return handleUnoButton(i, id);
 }
 
-async function handleSelect(i) {
-  const id = i.customId;
-  if (id.startsWith('uno_color_')) return handleUnoColor(i, id);
-}
+async function handleSelect() {}
 
 async function handleUserSelect(i) {
   const id = i.customId;
@@ -584,44 +581,96 @@ async function handleDefiRep(i, gid, type) {
 }
 
 // UNO
-// Message public avec un bouton "Mes cartes" que seul le joueur dont c'est le tour peut utiliser.
-// Il recoit alors un message prive (visible que par lui) avec ses cartes et les boutons pour jouer.
-// Tout le monde (WL ou non) peut rejoindre un UNO, jusqu'a 10 joueurs, sans pouvoir utiliser les autres commandes.
-const UNO_COLORS = ['🔴','🔵','🟢','🟡'];
-const UNO_VALS   = ['0','1','2','3','4','5','6','7','8','9','Passe','Reverse','+2'];
+const UNO_COLORS = {
+  R: { emoji: '🟥', name: 'Rouge', style: ButtonStyle.Danger,    hex: 0xED4245 },
+  B: { emoji: '🟦', name: 'Bleu',  style: ButtonStyle.Primary,   hex: 0x3498DB },
+  G: { emoji: '🟩', name: 'Vert',  style: ButtonStyle.Success,   hex: 0x57F287 },
+  Y: { emoji: '🟨', name: 'Jaune', style: ButtonStyle.Secondary, hex: 0xFEE75C },
+};
+const COLOR_KEYS = Object.keys(UNO_COLORS);
+const UNO_VALS   = ['0','1','2','3','4','5','6','7','8','9','Skip','Reverse','+2'];
+const ALL_VALS   = [...UNO_VALS, 'Joker', 'Joker+4'];
 const UNO_BLUE   = 0x3498DB;
+
+function valLabel(card) {
+  switch (card.v) {
+    case 'Skip':    return '🚫 Passe';
+    case 'Reverse': return '🔄 Inverse';
+    case 'Joker':   return 'Joker';
+    case 'Joker+4': return 'Joker +4';
+    default:        return card.v; // chiffres et +2
+  }
+}
+const cardEmoji = card => card.wild ? '🌈' : UNO_COLORS[card.c].emoji;
+const unoStr    = card => cardEmoji(card) + ' ' + valLabel(card);
+const unoTop    = g => g.discard[g.discard.length - 1];
 
 function newUnoDeck() {
   const deck = [];
-  for (const c of UNO_COLORS) {
+  let id = 0;
+  for (const c of COLOR_KEYS) {
     for (const v of UNO_VALS) {
-      deck.push({ c, v, wild: false });
-      if (v !== '0') deck.push({ c, v, wild: false });
+      deck.push({ id: id++, c, v, wild: false });
+      if (v !== '0') deck.push({ id: id++, c, v, wild: false }); // un seul 0 par couleur
     }
   }
   for (let k = 0; k < 4; k++) {
-    deck.push({ c: '⚫', v: 'Joker', wild: true });
-    deck.push({ c: '⚫', v: 'Joker+4', wild: true });
+    deck.push({ id: id++, c: 'W', v: 'Joker',   wild: true });
+    deck.push({ id: id++, c: 'W', v: 'Joker+4', wild: true });
   }
   return shuffle(deck);
 }
 
-const unoStr = card => card.c + card.v;
-const unoTop = g => g.discard[g.discard.length - 1];
-const unoCanPlay = (card, top) => card.wild || card.c === top.c || card.v === top.v;
+function sortHand(hand) {
+  const order = c => c.wild ? 4 : COLOR_KEYS.indexOf(c.c);
+  hand.sort((a, b) => order(a) - order(b) || ALL_VALS.indexOf(a.v) - ALL_VALS.indexOf(b.v));
+}
+
+// Regle officielle : le Joker +4 ne se joue que si on n'a aucune carte de la couleur actuelle
+function unoCanPlay(card, g, hand) {
+  if (card.v === 'Joker+4') return !hand.some(h => !h.wild && h.c === g.color);
+  if (card.wild) return true;
+  return card.c === g.color || card.v === unoTop(g).v;
+}
 
 function unoDraw(g, n) {
   const out = [];
   for (let k = 0; k < n; k++) {
     if (g.deck.length === 0) {
       const top = g.discard.pop();
-      const rest = g.discard.map(c => c.wild ? { ...c, c: '⚫' } : c);
-      g.deck = rest.length ? shuffle(rest) : newUnoDeck();
+      g.deck = shuffle(g.discard);
       g.discard = [top];
+      if (g.deck.length === 0) break; // plus aucune carte a piocher
     }
     out.push(g.deck.pop());
   }
   return out;
+}
+
+function unoGive(g, pid, n) {
+  const cards = unoDraw(g, n);
+  g.hands[pid].push(...cards);
+  sortHand(g.hands[pid]);
+  return cards;
+}
+
+function unoButton(customId, card) {
+  return new ButtonBuilder()
+    .setCustomId(customId)
+    .setLabel(valLabel(card))
+    .setEmoji(cardEmoji(card))
+    .setStyle(card.wild ? ButtonStyle.Secondary : UNO_COLORS[card.c].style);
+}
+
+function unoHandText(hand) {
+  const lines = [];
+  for (const c of [...COLOR_KEYS, 'W']) {
+    const cs = hand.filter(x => x.c === c);
+    if (!cs.length) continue;
+    const em = c === 'W' ? '🌈' : UNO_COLORS[c].emoji;
+    lines.push(em + '  ' + cs.map(x => '`' + valLabel(x) + '`').join('  '));
+  }
+  return lines.join('\n') || '(vide)';
 }
 
 // Modifie le message public de la partie.
@@ -638,7 +687,7 @@ async function pushPublic(g, payload) {
 
 const unoRefresh = async (g, gid) => {
   await pushPublic(g, { embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
-  await unoPing(g);
+  if (!g.pendingWild) await unoPing(g);
 };
 
 // Une modification de message ne notifie pas : on envoie un petit message avec le ping du joueur,
@@ -676,50 +725,69 @@ function unoGameEmbed(g) {
     return (k === g.turn ? '▶' : '▫️') + ' <@' + pid + '> : ' + count + ' carte' + (count !== 1 ? 's' : '') + (count === 1 ? ' (UNO !)' : '');
   }).join('\n');
   const cur = g.players[g.turn];
+  const top = unoTop(g);
+  const colorLine = g.pendingWild
+    ? 'Couleur : en cours de choix...'
+    : 'Couleur à jouer : ' + UNO_COLORS[g.color].emoji + ' **' + UNO_COLORS[g.color].name + '**';
   const action = g.pendingWild
-    ? '<@' + cur + '> doit choisir une couleur (bouton Mes cartes).'
+    ? '<@' + cur + '> choisit la couleur (bouton **Mes cartes**).'
     : 'C\'est au tour de <@' + cur + '>. Clique sur **Mes cartes** pour voir ta main et jouer.';
   return emb('UNO',
-    'Carte du dessus : **' + unoStr(unoTop(g)) + '**\nSens : ' + (g.direction === 1 ? '➡️' : '⬅️') + '\n\n' + lines + '\n\n' + action,
-    0xFEE75C);
+    '**Carte au centre**\n## ' + unoStr(top) + '\n' + colorLine +
+    '\nSens : ' + (g.direction === 1 ? '➡️' : '⬅️') + '\n\n' + lines + '\n\n' + action,
+    g.pendingWild ? 0xFEE75C : UNO_COLORS[g.color].hex);
 }
 
 const unoPublicRows = gid => [new ActionRowBuilder().addComponents(
-  new ButtonBuilder().setCustomId('uno_cards_' + gid).setLabel('🃏 Mes cartes').setStyle(ButtonStyle.Primary)
+  new ButtonBuilder().setCustomId('uno_cards_' + gid).setLabel('Mes cartes').setEmoji('🃏').setStyle(ButtonStyle.Primary)
 )];
 
 // Message prive : cartes + boutons pour jouer
 function unoHandReply(gid, g) {
   const hand = g.hands[g.players[g.turn]];
   const top  = unoTop(g);
-  const playable = hand.map((c, k) => k).filter(k => unoCanPlay(hand[k], top)).slice(0, 20);
+  let playable = hand.filter(c => unoCanPlay(c, g, hand));
+  if (g.drawn) playable = playable.filter(c => c.id === g.drawn);
+  playable = playable.slice(0, 20);
+
+  const hasPlus4 = hand.some(c => c.v === 'Joker+4');
+  const plus4Blocked = hasPlus4 && !hand.some(c => c.v === 'Joker+4' && unoCanPlay(c, g, hand));
+
+  let help;
+  if (g.drawn) help = 'Tu viens de piocher une carte jouable : joue-la ou passe ton tour.';
+  else if (playable.length) help = 'Clique sur la carte que tu veux jouer (ou pioche).';
+  else help = 'Aucune carte jouable, tu dois piocher.';
+  if (plus4Blocked && !g.drawn) help += '\n⚠️ Ton Joker +4 est bloqué : tu as une carte de la couleur actuelle.';
 
   const embed = emb('Tes cartes',
-    'Carte du dessus : **' + unoStr(top) + '**\n\n' +
-    '**Ta main (' + hand.length + ') :**\n' + hand.map(unoStr).join('   ') + '\n\n' +
-    (playable.length ? 'Clique sur la carte que tu veux jouer.' : 'Aucune carte jouable, tu dois piocher.'),
-    UNO_BLUE);
+    'Au centre : **' + unoStr(top) + '**\nCouleur à jouer : ' + UNO_COLORS[g.color].emoji + ' **' + UNO_COLORS[g.color].name + '**\n\n' +
+    '**Ta main (' + hand.length + ') :**\n' + unoHandText(hand) + '\n\n' + help,
+    UNO_COLORS[g.color].hex);
 
   const rows = [];
   for (let r = 0; r * 5 < playable.length; r++) {
     const row = new ActionRowBuilder();
-    playable.slice(r * 5, r * 5 + 5).forEach(k => {
-      row.addComponents(new ButtonBuilder().setCustomId('uno_play_' + gid + '_' + k).setLabel(unoStr(hand[k])).setStyle(ButtonStyle.Primary));
-    });
+    playable.slice(r * 5, r * 5 + 5).forEach(c => row.addComponents(unoButton('uno_play_' + gid + '_' + c.id, c)));
     rows.push(row);
   }
   rows.push(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('uno_draw_' + gid).setLabel('Piocher').setStyle(ButtonStyle.Secondary)
+    g.drawn
+      ? new ButtonBuilder().setCustomId('uno_pass_' + gid).setLabel('Passer mon tour').setEmoji('⏭️').setStyle(ButtonStyle.Secondary)
+      : new ButtonBuilder().setCustomId('uno_draw_' + gid).setLabel('Piocher').setEmoji('📥').setStyle(ButtonStyle.Secondary)
   ));
   return { embeds: [embed], components: rows };
 }
 
-function unoColorReply(gid) {
+// Choix de la couleur apres un Joker / Joker +4
+function unoColorReply(gid, card) {
   return {
-    embeds: [emb('Choisis une couleur', 'Tu as joue un Joker. Choisis la nouvelle couleur.', UNO_BLUE)],
+    embeds: [emb('Choisis une couleur', 'Tu as joué **' + unoStr(card) + '**.\nQuelle couleur veux-tu imposer ?', UNO_BLUE)],
     components: [new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder().setCustomId('uno_color_' + gid).setPlaceholder('Choisis la couleur...')
-        .addOptions(UNO_COLORS.map(c => ({ label: c, value: c })))
+      COLOR_KEYS.map(k => new ButtonBuilder()
+        .setCustomId('uno_color_' + gid + '_' + k)
+        .setLabel(UNO_COLORS[k].name)
+        .setEmoji(UNO_COLORS[k].emoji)
+        .setStyle(UNO_COLORS[k].style))
     )]
   };
 }
@@ -727,7 +795,7 @@ function unoColorReply(gid) {
 async function cmdUno(i) {
   if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer un UNO.'));
   const gid = 'uno_' + i.user.id + '_' + Date.now();
-  const g = { phase: 'lobby', players: [i.user.id], hands: {}, deck: [], discard: [], turn: 0, direction: 1, hook: i, msg: null };
+  const g = { phase: 'lobby', players: [i.user.id], hands: {}, deck: [], discard: [], turn: 0, direction: 1, color: null, hook: i, msg: null };
   setGame(gid, g);
   await i.reply({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(gid) });
   try { g.msg = await i.fetchReply(); } catch {}
@@ -738,11 +806,11 @@ function unoApplyEffect(g, card) {
   if (card.v === 'Reverse') {
     g.direction *= -1;
     if (n === 2) g.skipNext = true;
-  } else if (card.v === 'Passe') {
+  } else if (card.v === 'Skip') {
     g.skipNext = true;
   } else if (card.v === '+2' || card.v === 'Joker+4') {
     const nextPid = g.players[(g.turn + g.direction + n) % n];
-    g.hands[nextPid].push(...unoDraw(g, card.v === '+2' ? 2 : 4));
+    unoGive(g, nextPid, card.v === '+2' ? 2 : 4);
     g.skipNext = true;
   }
 }
@@ -751,6 +819,7 @@ function unoNextTurn(g) {
   const n = g.players.length;
   g.turn = (g.turn + g.direction * (g.skipNext ? 2 : 1) + n * 2) % n;
   delete g.skipNext;
+  delete g.drawn;
 }
 
 const unoGone = (i, txt = 'Partie introuvable.') => i.update({ embeds: [emb('UNO', txt, UNO_BLUE)], components: [] });
@@ -760,15 +829,16 @@ async function handleUnoButton(i, id) {
   const action = parts[1];
   const uid    = i.user.id;
 
-  // Lobby : rejoindre (WL seulement, les autres sont ajoutes par Mirage)
+  // Lobby : rejoindre
   if (action === 'join') {
-    const g = games.get(parts.slice(2).join('_'));
+    const gid = parts.slice(2).join('_');
+    const g = games.get(gid);
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
     if (g.players.includes(uid)) return i.reply(eph('T\'es deja dans la partie.'));
     if (g.players.length >= 10) return i.reply(eph('Partie pleine (10 joueurs max).'));
     g.players.push(uid);
     g.t = Date.now();
-    await i.update({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(parts.slice(2).join('_')) });
+    await i.update({ embeds: [unoLobbyEmbed(g)], components: unoLobbyRows(gid) });
     g.hook = i;
     return;
   }
@@ -800,10 +870,13 @@ async function handleUnoButton(i, id) {
 
     g.deck  = newUnoDeck();
     g.phase = 'game';
-    for (const pid of g.players) g.hands[pid] = unoDraw(g, 7);
+    for (const pid of g.players) { g.hands[pid] = []; unoGive(g, pid, 7); }
+
+    // La premiere carte retournee est toujours une carte chiffre
     let first = g.deck.pop();
-    while (first.wild) { g.deck.unshift(first); first = g.deck.pop(); }
+    while (!/^\d$/.test(first.v)) { g.deck.unshift(first); first = g.deck.pop(); }
     g.discard = [first];
+    g.color = first.c;
     g.turn = 0;
     g.direction = 1;
     g.t = Date.now();
@@ -822,82 +895,120 @@ async function handleUnoButton(i, id) {
     if (uid !== g.players[g.turn]) return i.reply(eph('C\'est pas ton tour.'));
 
     g.t = Date.now();
-    // On acquitte le clic sans toucher au message public (ca garde un lien valide vers lui),
-    // puis on envoie la main en message prive.
     await i.deferUpdate();
     g.hook = i;
-    const reply = g.pendingWild ? unoColorReply(gid) : unoHandReply(gid, g);
+    const reply = g.pendingWild ? unoColorReply(gid, g.pendingWild.card) : unoHandReply(gid, g);
     return i.followUp({ ...reply, flags: EPH });
   }
 
-  // Boutons du message prive
+  // Piocher : si la carte piochee est jouable, on peut la jouer ou passer
   if (action === 'draw') {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
     if (!g || g.phase !== 'game') return unoGone(i);
-    if (uid !== g.players[g.turn] || g.pendingWild) return unoGone(i, 'Ce n\'est plus ton tour.');
+    if (uid !== g.players[g.turn] || g.pendingWild || g.drawn) return unoGone(i, 'Ce n\'est plus ton tour.');
 
     g.t = Date.now();
-    const [card] = unoDraw(g, 1);
-    g.hands[uid].push(card);
+    const [card] = unoGive(g, uid, 1);
+    if (!card) {
+      unoNextTurn(g);
+      await i.update({ embeds: [emb('Pioche vide', 'Il n\'y a plus de carte a piocher. Ton tour est termine.', UNO_BLUE)], components: [] });
+      return unoRefresh(g, gid);
+    }
+
+    if (unoCanPlay(card, g, g.hands[uid])) {
+      g.drawn = card.id;
+      await i.update({
+        embeds: [emb('Tu as pioché', 'Tu as pioché **' + unoStr(card) + '**.\nElle est jouable : tu peux la jouer ou passer ton tour.', UNO_BLUE)],
+        components: [new ActionRowBuilder().addComponents(
+          unoButton('uno_play_' + gid + '_' + card.id, card),
+          new ButtonBuilder().setCustomId('uno_pass_' + gid).setLabel('Passer mon tour').setEmoji('⏭️').setStyle(ButtonStyle.Secondary)
+        )]
+      });
+      return pushPublic(g, { embeds: [unoGameEmbed(g)], components: unoPublicRows(gid) });
+    }
+
     unoNextTurn(g);
-    await i.update({ embeds: [emb('Tu as pioche', 'Tu as pioche **' + unoStr(card) + '**.\nTon tour est termine.', UNO_BLUE)], components: [] });
+    await i.update({ embeds: [emb('Tu as pioché', 'Tu as pioché **' + unoStr(card) + '**.\nElle n\'est pas jouable, ton tour est terminé.', UNO_BLUE)], components: [] });
     return unoRefresh(g, gid);
   }
 
+  // Passer son tour apres avoir pioche
+  if (action === 'pass') {
+    const gid = parts.slice(2).join('_');
+    const g   = games.get(gid);
+    if (!g || g.phase !== 'game') return unoGone(i);
+    if (uid !== g.players[g.turn] || g.pendingWild || !g.drawn) return unoGone(i, 'Ce n\'est plus ton tour.');
+    g.t = Date.now();
+    unoNextTurn(g);
+    await i.update({ embeds: [emb('Tour passé', 'Tu as passé ton tour.', UNO_BLUE)], components: [] });
+    return unoRefresh(g, gid);
+  }
+
+  // Jouer une carte (identifiee par son id unique)
   if (action === 'play') {
-    const cardIdx = parseInt(parts[parts.length - 1]);
-    const gid     = parts.slice(2, parts.length - 1).join('_');
-    const g       = games.get(gid);
+    const cardId = parseInt(parts[parts.length - 1]);
+    const gid    = parts.slice(2, parts.length - 1).join('_');
+    const g      = games.get(gid);
     if (!g || g.phase !== 'game') return unoGone(i);
     if (uid !== g.players[g.turn] || g.pendingWild) return unoGone(i, 'Ce n\'est plus ton tour.');
 
     const hand = g.hands[uid];
-    const card = hand[cardIdx];
-    if (!card) return unoGone(i, 'Carte invalide, rouvre ta main avec Mes cartes.');
-    if (!unoCanPlay(card, unoTop(g))) return unoGone(i, 'Tu peux pas jouer cette carte, rouvre ta main avec Mes cartes.');
+    const idx  = hand.findIndex(c => c.id === cardId);
+    if (idx < 0) return unoGone(i, 'Carte introuvable, rouvre ta main avec Mes cartes.');
+    const card = hand[idx];
+    if (g.drawn && card.id !== g.drawn) return unoGone(i, 'Après une pioche, tu peux seulement jouer la carte piochée.');
+    if (!unoCanPlay(card, g, hand)) {
+      return unoGone(i, card.v === 'Joker+4'
+        ? 'Tu ne peux pas jouer un Joker +4 si tu as une carte de la couleur actuelle.'
+        : 'Tu peux pas jouer cette carte, rouvre ta main avec Mes cartes.');
+    }
 
     g.t = Date.now();
-    hand.splice(cardIdx, 1);
+    hand.splice(idx, 1);
     g.discard.push(card);
+    delete g.drawn;
 
     // Victoire
     if (hand.length === 0) {
       games.delete(gid);
       await unoClearPing(g);
-      await i.update({ embeds: [emb('UNO', 'Tu as joue **' + unoStr(card) + '**, ta derniere carte !', UNO_BLUE)], components: [] });
-      return pushPublic(g, { embeds: [emb('UNO termine !', '<@' + uid + '> a joue sa derniere carte et remporte la partie !', 0x57F287)], components: [] });
+      await i.update({ embeds: [emb('UNO', 'Tu as joué **' + unoStr(card) + '**, ta dernière carte !', UNO_BLUE)], components: [] });
+      return pushPublic(g, { embeds: [emb('UNO terminé !', '<@' + uid + '> a joué sa dernière carte (' + unoStr(card) + ') et remporte la partie ! 🎉', 0x57F287)], components: [] });
     }
 
-    // Joker : il faut choisir la couleur
+    // Joker : on demande la couleur, l'effet s'applique apres le choix
     if (card.wild) {
       g.pendingWild = { card, pid: uid };
-      await i.update(unoColorReply(gid));
+      await i.update(unoColorReply(gid, card));
       return unoRefresh(g, gid);
     }
 
+    g.color = card.c;
     unoApplyEffect(g, card);
     unoNextTurn(g);
-    await i.update({ embeds: [emb('Carte jouee', 'Tu as joue **' + unoStr(card) + '**.', UNO_BLUE)], components: [] });
+    await i.update({ embeds: [emb('Carte jouée', 'Tu as joué **' + unoStr(card) + '**.', UNO_COLORS[card.c].hex)], components: [] });
     return unoRefresh(g, gid);
   }
-}
 
-async function handleUnoColor(i, id) {
-  const gid = id.replace('uno_color_', '');
-  const g   = games.get(gid);
-  if (!g || !g.pendingWild) return unoGone(i, 'Rien a choisir pour le moment.');
-  if (i.user.id !== g.pendingWild.pid) return i.reply(eph('C\'est pas ton choix.'));
+  // Choix de la couleur apres un Joker
+  if (action === 'color') {
+    const color = parts[parts.length - 1];
+    const gid   = parts.slice(2, parts.length - 1).join('_');
+    const g     = games.get(gid);
+    if (!g || !g.pendingWild) return unoGone(i, 'Rien à choisir pour le moment.');
+    if (uid !== g.pendingWild.pid) return i.reply(eph('C\'est pas ton choix.'));
+    if (!UNO_COLORS[color]) return i.reply(eph('Couleur invalide.'));
 
-  const color = i.values[0];
-  const card  = g.pendingWild.card;
-  unoTop(g).c = color;
-  delete g.pendingWild;
-  g.t = Date.now();
-  unoApplyEffect(g, card);
-  unoNextTurn(g);
-  await i.update({ embeds: [emb('Couleur choisie', 'Tu as joue **' + card.v + '** et choisi ' + color + '.', UNO_BLUE)], components: [] });
-  return unoRefresh(g, gid);
+    const card = g.pendingWild.card;
+    g.color = color;
+    delete g.pendingWild;
+    g.t = Date.now();
+    unoApplyEffect(g, card);
+    unoNextTurn(g);
+    await i.update({ embeds: [emb('Couleur choisie', 'Tu as joué **' + unoStr(card) + '** et choisi ' + UNO_COLORS[color].emoji + ' **' + UNO_COLORS[color].name + '**.', UNO_COLORS[color].hex)], components: [] });
+    return unoRefresh(g, gid);
+  }
 }
 
 // Mirage choisit les joueurs a ajouter (menu utilisateurs)
