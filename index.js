@@ -163,11 +163,43 @@ async function handleCommand(i) {
 
 async function handleButton(i) {
   const id = i.customId;
+  if (id.startsWith('wlrm_')) return handleWlRemove(i, id);
   if (id.startsWith('cfd_')) return handleDefiBtn(i, id);
   if (id.startsWith('uno_')) return handleUnoButton(i, id);
 }
 
 async function handleSelect() {}
+
+// Bouton "Retirer la WL" de l'embed de surveillance : previent la personne en MP puis la retire de la WL
+async function handleWlRemove(i, id) {
+  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut faire ca.'));
+  const tid = id.replace('wlrm_', '');
+  if (tid === OWNER_ID) return i.reply(eph('Tu peux pas te retirer.'));
+
+  const base = EmbedBuilder.from(i.message.embeds[0]);
+  const doneRow = txt => [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('wlrm_done').setLabel(txt).setStyle(ButtonStyle.Secondary).setDisabled(true)
+  )];
+
+  if (!whitelist.has(tid)) {
+    return i.update({ embeds: [base], components: doneRow('Deja retire de la WL') });
+  }
+
+  // 1) le message d'abord
+  let prevenu = true;
+  try {
+    const u = await client.users.fetch(tid);
+    await u.send({ content: 'Le bot t\'a enleve ta WL, va DM <@' + OWNER_ID + '>.', allowedMentions: { users: [OWNER_ID] } });
+  } catch { prevenu = false; }
+
+  // 2) puis la WL
+  whitelist.delete(tid);
+  saveWL();
+
+  base.addFields({ name: '✅ Action', value: 'WL retiree par <@' + i.user.id + '>' + (prevenu ? ', MP envoye.' : ', MP impossible (DMs fermes ?).') });
+  return i.update({ embeds: [base], components: doneRow('WL retiree') });
+}
+
 
 async function handleUserSelect(i) {
   const id = i.customId;
@@ -397,7 +429,10 @@ async function surveillance(i, commande, texte, extra = {}) {
       { name: '💬 Message', value: ('> ' + String(texte).replace(/\n/g, '\n> ')).slice(0, 1024) },
     );
 
-    await owner.send({ embeds: [e] });
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('wlrm_' + u.id).setLabel('Retirer la WL').setEmoji('🚫').setStyle(ButtonStyle.Danger)
+    );
+    await owner.send({ embeds: [e], components: [row] });
   } catch (err) {
     console.error('Surveillance :', err.message);
   }
