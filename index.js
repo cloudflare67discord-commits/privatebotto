@@ -249,9 +249,38 @@ function scanGuildMembers(guild) {
   return c.loading;
 }
 
+// Hors serveur (MP avec le bot, MP entre amis, groupe) : les personnes du salon + les membres de la WL
+async function dmChoices(i, { excludeWL }) {
+  const typed = i.options.getFocused().toLowerCase().trim();
+  const found = new Map(); // id -> { name, username }
+  const addUser = u => {
+    if (!u || !u.id || u.bot || u.id === i.user.id || u.id === client.user.id) return;
+    found.set(u.id, { name: u.globalName ?? u.global_name ?? u.username, username: u.username });
+  };
+
+  const ch = i.channel;
+  if (ch) {
+    addUser(ch.recipient);                                   // MP classique : l'autre personne
+    const rec = ch.recipients;                               // groupe : tous les participants
+    if (rec) for (const u of (typeof rec.values === 'function' ? [...rec.values()] : rec)) addUser(u);
+  }
+
+  // Les membres de la WL (le bot les connait), meme s'ils ne sont pas dans ce MP
+  await Promise.all([...whitelist].filter(id => id !== i.user.id && !found.has(id)).map(async id => {
+    const name = await wlName(id);
+    found.set(id, { name, username: null });
+  }));
+
+  return [...found.entries()]
+    .filter(([id]) => !excludeWL || !whitelist.has(id))
+    .filter(([id, u]) => !typed || String(u.name).toLowerCase().includes(typed) || (u.username || '').toLowerCase().includes(typed) || id.includes(typed))
+    .slice(0, 25)
+    .map(([id, u]) => ({ name: (u.name + (u.username ? ' (@' + u.username + ')' : ' (' + id + ')')).slice(0, 100), value: id }));
+}
+
 // Retourne les choix d'autocompletion : membres du serveur (sauf bots), avec option pour exclure la WL
 async function memberChoices(i, { excludeWL }) {
-  if (!i.guild) return [];
+  if (!i.guild) return dmChoices(i, { excludeWL });
   const typed = i.options.getFocused().toLowerCase().trim();
   const c = memberCache.get(i.guild.id);
   if (!c || Date.now() - c.t > MEMBER_TTL) await Promise.race([scanGuildMembers(i.guild), sleep(2200)]);
@@ -300,7 +329,8 @@ async function handleAutocomplete(i) {
   if (i.commandName === 'insultes') return i.user.id === OWNER_ID ? i.respond(await memberChoices(i, { excludeWL: false })) : i.respond([]);
   if (!['mp', 'wakeup'].includes(i.commandName) || !isWL(i.user.id)) return i.respond([]);
   const typed = i.options.getFocused().toLowerCase().trim();
-  const ids = [...whitelist].filter(id => id !== i.user.id);
+  // /wakeup : tous les membres WL, toi compris. /mp : tous les membres WL sauf toi.
+  const ids = [...whitelist].filter(id => i.commandName === 'wakeup' || id !== i.user.id);
   const entries = await Promise.all(ids.map(async id => ({ id, name: await wlName(id) })));
   const choices = entries
     .filter(e => !typed || e.name.toLowerCase().includes(typed) || e.id.includes(typed))
@@ -568,7 +598,7 @@ const INSULTES = [
   "ferme-la espèce de sale chien",
   "nique tes grands morts FDP",
   "sale pute de merde qui ouvre trop sa gueule",
-  "Tu as un blaze de meuf car à la naissance on voyait pas ta teub, pas ta teub (Clash michou et Inoxtag fdp)",
+  "gros bâtard de caniveau",
   "espèce de connard mal élevé",
   "sale enculé qui ferait mieux de rester dans son trou",
   "grosse sous-merde de fils de pute",
