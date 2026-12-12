@@ -27,57 +27,19 @@ const commands = [
     .addStringOption(o => o.setName('message').setDescription('Message personnalisé (optionnel)').setRequired(false).setMaxLength(2000)),
 
   new SlashCommandBuilder()
-    .setName('8ball')
-    .setDescription('Boule magique')
-    .addStringOption(o => o.setName('question').setDescription('Ta question').setRequired(true)),
+    .setName('clear-message')
+    .setDescription('Supprimer les derniers messages du bot dans ce salon (Owner seulement)')
+    .addIntegerOption(o => o.setName('nombre').setDescription('Combien de messages (défaut 20, max 100)').setMinValue(1).setMaxValue(100).setRequired(false)),
 
   new SlashCommandBuilder()
     .setName('defi')
-    .setDescription('Action ou Vérité')
-    .addUserOption(o => o.setName('user').setDescription('Qui tu défies').setRequired(true)),
-
-  new SlashCommandBuilder()
-    .setName('chifoumi')
-    .setDescription('Pierre Feuille Ciseaux')
-    .addUserOption(o => o.setName('adversaire').setDescription('Adversaire (vide = contre le bot)').setRequired(false)),
-
-  new SlashCommandBuilder().setName('blackjack').setDescription('Blackjack'),
-  new SlashCommandBuilder().setName('slot').setDescription('Machine à sous'),
-
-  new SlashCommandBuilder()
-    .setName('mines')
-    .setDescription('Mines : trouve les cases sûres')
-    .addIntegerOption(o => o.setName('bombes').setDescription('Nombre de bombes (défaut 4)').setMinValue(1).setMaxValue(15).setRequired(false)),
-
-  new SlashCommandBuilder()
-    .setName('roulette')
-    .setDescription('Roulette')
-    .addStringOption(o => o.setName('pari').setDescription('rouge / noir / vert / numéro de 1 à 36').setRequired(true)),
-
-  new SlashCommandBuilder()
-    .setName('coin')
-    .setDescription('Pari sur Pile ou Face')
-    .addStringOption(o => o.setName('choix').setDescription('pile ou face').setRequired(true)
-      .addChoices({ name: 'Pile', value: 'pile' }, { name: 'Face', value: 'face' })),
-
-  new SlashCommandBuilder().setName('crash').setDescription('Crash : encaisse avant que ça crash'),
-
-  new SlashCommandBuilder()
-    .setName('diceduel')
-    .setDescription('Duel de dés contre un ami')
-    .addUserOption(o => o.setName('adversaire').setDescription('Adversaire').setRequired(true)),
+    .setDescription('Action ou Vérité, ou un défi de ton choix')
+    .addUserOption(o => o.setName('user').setDescription('Qui tu défies').setRequired(true))
+    .addStringOption(o => o.setName('defi').setDescription('Ton défi (vide = Action ou Vérité au hasard)').setRequired(false).setMaxLength(500)),
 
   new SlashCommandBuilder().setName('uno').setDescription('Lancer une partie de UNO (Owner seulement)'),
-
-  new SlashCommandBuilder()
-    .setName('tictactoe')
-    .setDescription('Morpion 3x3')
-    .addUserOption(o => o.setName('adversaire').setDescription('Adversaire').setRequired(true)),
-
-  new SlashCommandBuilder().setName('pendu').setDescription('Jeu du pendu solo'),
-  new SlashCommandBuilder().setName('memory').setDescription('Jeu de mémoire, trouve les 8 paires'),
 ]
-  // Utilisables partout : serveurs, MP avec le bot, MP / groupes entre amis (installation sur le compte, comme Koya)
+  // Utilisables partout : serveurs, MP avec le bot, MP / groupes entre amis (installation sur le compte)
   .map(c => c
     .setIntegrationTypes(ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall)
     .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel)
@@ -94,7 +56,7 @@ const rest = new REST().setToken(process.env.TOKEN);
       console.log('Anciennes commandes supprimées sur le serveur : ' + gd.name);
     }
 
-    // 2. Enregistre les nouvelles commandes en global
+    // 2. Enregistre les nouvelles commandes en global (remplace toute l'ancienne liste)
     console.log('Déploiement des commandes...');
     await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: commands });
 
