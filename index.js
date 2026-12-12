@@ -237,6 +237,7 @@ async function cmdMP(i) {
   const msg    = i.options.getString('message');
   const target = await getTargetUser(i);
   if (!target) return i.reply(eph(NO_TARGET));
+  surveillance(i, 'mp', msg, { target });
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
   try {
     await target.send({
