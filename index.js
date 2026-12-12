@@ -137,6 +137,7 @@ client.once(Events.ClientReady, async () => {
 client.on(Events.InteractionCreate, async interaction => {
   try {
     await wlReady;
+    if (interaction.isAutocomplete()) return handleAutocomplete(interaction);
     const known = interaction.isChatInputCommand() || interaction.isButton() ||
                   interaction.isStringSelectMenu() || interaction.isUserSelectMenu();
     if (!known) return;
@@ -209,6 +210,41 @@ async function handleUserSelect(i) {
   if (id.startsWith('uno_add_')) return handleUnoAdd(i, id);
 }
 
+// Choix d'une personne de la WL (liste proposee pendant que tu tapes la commande)
+const wlNames = new Map();
+
+async function wlName(id) {
+  if (wlNames.has(id)) return wlNames.get(id);
+  let u = client.users.cache.get(id);
+  if (!u) {
+    // limite de 1s pour ne pas depasser les 3s de reponse de Discord
+    u = await Promise.race([client.users.fetch(id).catch(() => null), sleep(1000).then(() => null)]);
+  }
+  const name = u ? (u.globalName || u.username) : id;
+  if (u) wlNames.set(id, name);
+  return name;
+}
+
+async function handleAutocomplete(i) {
+  if (!['mp', 'wakeup'].includes(i.commandName) || !isWL(i.user.id)) return i.respond([]);
+  const typed = i.options.getFocused().toLowerCase().trim();
+  const ids = [...whitelist].filter(id => id !== i.user.id);
+  const entries = await Promise.all(ids.map(async id => ({ id, name: await wlName(id) })));
+  const choices = entries
+    .filter(e => !typed || e.name.toLowerCase().includes(typed) || e.id.includes(typed))
+    .slice(0, 25)
+    .map(e => ({ name: (e.name + ' (' + e.id + ')').slice(0, 100), value: e.id }));
+  return i.respond(choices);
+}
+
+// Recupere la personne choisie dans l'option "user" (ID, ou mention collee)
+async function getTargetUser(i) {
+  const raw = (i.options.getString('user') || '').trim().replace(/[<@!>]/g, '');
+  if (!/^\d{15,25}$/.test(raw)) return null;
+  try { return await client.users.fetch(raw); } catch { return null; }
+}
+const NO_TARGET = 'Choisis quelqu\'un dans la liste proposee (ou colle un ID valide).';
+
 // WL et MP
 async function cmdWL(i) {
   if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut gerer la WL.'));
@@ -216,6 +252,7 @@ async function cmdWL(i) {
   if (sub === 'add') {
     const u = i.options.getUser('user');
     whitelist.add(u.id);
+    wlNames.set(u.id, u.globalName || u.username);
     saveWL();
     return i.reply({ content: '<@' + u.id + '>', allowedMentions: { users: [u.id] }, embeds: [emb('Whitelist', '<@' + u.id + '> a ete ajoute a la WL.', 0x57F287)] });
   }
@@ -233,8 +270,9 @@ async function cmdWL(i) {
 }
 
 async function cmdMP(i) {
-  const target = i.options.getUser('user');
   const msg    = i.options.getString('message');
+  const target = await getTargetUser(i);
+  if (!target) return i.reply(eph(NO_TARGET));
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
   try {
     await target.send({
@@ -278,8 +316,9 @@ const WAKE_CONCURRENCY = 5;
 const WAKE_INTERVAL    = 1000;
 
 async function cmdWakeup(i) {
-  const target  = i.options.getUser('user');
   const custom  = i.options.getString('message');
+  const target  = await getTargetUser(i);
+  if (!target) return i.reply(eph(NO_TARGET));
 
   if (target.bot) return i.reply(eph('Impossible de reveiller un bot.'));
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
