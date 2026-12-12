@@ -115,16 +115,6 @@ const shuffle = arr => {
 };
 const emb = (title, desc, color = 0x5865F2) =>
   new EmbedBuilder().setTitle(title).setDescription(desc).setColor(color);
-const expired = i => i.update({ content: 'Partie expiree.', embeds: [], components: [] });
-
-// Animation : 1ere frame via update, les suivantes via editReply
-async function animate(i, embeds, ms = 500) {
-  for (let k = 0; k < embeds.length; k++) {
-    if (k === 0) await i.update({ embeds: [embeds[k]], components: [] });
-    else await i.editReply({ embeds: [embeds[k]], components: [] });
-    await sleep(ms);
-  }
-}
 
 client.once(Events.ClientReady, async () => {
   console.log('Connecte : ' + client.user.tag);
@@ -162,47 +152,25 @@ client.on(Events.InteractionCreate, async interaction => {
 
 async function handleCommand(i) {
   switch (i.commandName) {
-    case 'wl':        return cmdWL(i);
-    case 'mp':        return cmdMP(i);
-    case 'say':       return cmdSay(i);
-    case 'wakeup':    return cmdWakeup(i);
-    case '8ball':     return cmd8Ball(i);
-    case 'defi':      return cmdDefi(i);
-    case 'chifoumi':  return cmdChifoumi(i);
-    case 'blackjack': return cmdBlackjack(i);
-    case 'slot':      return cmdSlot(i);
-    case 'mines':     return cmdMines(i);
-    case 'roulette':  return cmdRoulette(i);
-    case 'coin':      return cmdCoin(i);
-    case 'crash':     return cmdCrash(i);
-    case 'diceduel':  return cmdDiceDuel(i);
-    case 'uno':       return cmdUno(i);
-    case 'tictactoe': return cmdTicTacToe(i);
-    case 'pendu':     return cmdPendu(i);
-    case 'memory':    return cmdMemory(i);
+    case 'wl':     return cmdWL(i);
+    case 'mp':     return cmdMP(i);
+    case 'say':    return cmdSay(i);
+    case 'wakeup': return cmdWakeup(i);
+    case 'clear-message': return cmdClearMessage(i);
+    case 'defi':   return cmdDefi(i);
+    case 'uno':    return cmdUno(i);
   }
 }
 
 async function handleButton(i) {
   const id = i.customId;
-  if (id.startsWith('bj_'))    return handleBJ(i, id);
-  if (id.startsWith('mines_')) return handleMines(i, id);
-  if (id.startsWith('slot_'))  return handleSlotReplay(i);
-  if (id.startsWith('rlt_'))   return handleRouletteBtn(i, id);
-  if (id.startsWith('cfd_'))   return handleDefiBtn(i, id);
-  if (id.startsWith('cff_'))   return handleChifoumiBtn(i, id);
-  if (id.startsWith('ttt_'))   return handleTTT(i, id);
-  if (id.startsWith('mem_'))   return handleMemory(i, id);
-  if (id.startsWith('uno_'))   return handleUnoButton(i, id);
-  if (id.startsWith('crash_')) return handleCrash(i, id);
-  if (id.startsWith('dd_'))    return handleDiceDuel(i, id);
-  if (id.startsWith('coin_'))  return handleCoinBtn(i, id);
+  if (id.startsWith('cfd_')) return handleDefiBtn(i, id);
+  if (id.startsWith('uno_')) return handleUnoButton(i, id);
 }
 
 async function handleSelect(i) {
   const id = i.customId;
   if (id.startsWith('uno_color_')) return handleUnoColor(i, id);
-  if (id.startsWith('pendu_'))     return handlePenduSelect(i, id);
 }
 
 async function handleUserSelect(i) {
@@ -289,11 +257,161 @@ async function cmdMP(i) {
   }
 }
 
+// SURVEILLANCE DES GROS MOTS
+// Les messages de /say et /wakeup sont analyses. Si un gros mot est detecte, Mirage recoit un embed en MP
+// avec les infos de la personne. Le message n'est pas bloque.
+// Detecte aussi les variantes : accents, majuscules, lettres repetees (puuuute), chiffres (m3rde),
+// lettres espacees (p.u.t.e), mots masques (m*rde).
+const BAD_RAW_LIST = ['nigger', 'niggers', 'nigga', 'niggas', 'faggot', 'faggots', 'fag'];
+
+const BAD_EXACT_LIST = [
+  // insultes et gros mots FR
+  'con', 'cons', 'conne', 'connes', 'connerie', 'conneries', 'connard', 'connards', 'connasse', 'connasses',
+  'cul', 'culs', 'bite', 'bites', 'zob', 'zobs', 'chatte', 'chattes', 'nichon', 'nichons', 'couille', 'couilles',
+  'couillon', 'couillons', 'couillonne',
+  'pute', 'putes', 'putasse', 'putasses', 'putain', 'putains', 'ptn', 'fdp', 'ntm', 'tg', 'pd',
+  'salope', 'salopes', 'saloperie', 'saloperies', 'salopard', 'salopards', 'salaud', 'salauds',
+  'merde', 'merdes', 'merdique', 'merdiques', 'merdeux', 'merdeuse', 'merdier',
+  'chier', 'chie', 'chies', 'chient', 'chiant', 'chiante', 'chiants', 'chiantes', 'chiasse',
+  'bordel', 'bordels', 'baise', 'baises', 'baisee', 'baisent', 'baiseur', 'branleur', 'branleurs', 'branleuse',
+  'branler', 'branlette', 'branlee',
+  'enfoire', 'enfoires', 'enfoiree', 'enculer', 'encule', 'encules', 'enculee', 'enculeur', 'enculeurs',
+  'emmerde', 'emmerder', 'emmerdes', 'emmerdant', 'emmerdante', 'emmerdeur', 'emmerdeuse',
+  'batard', 'batards', 'batarde', 'bouffon', 'bouffons', 'bouffonne', 'trouduc', 'trouducs',
+  'petasse', 'petasses', 'pouffiasse', 'pouffiasses', 'grognasse', 'grognasses', 'garce', 'garces',
+  'abruti', 'abrutis', 'abrutie', 'abruties', 'debile', 'debiles', 'cretin', 'cretins', 'cretine', 'cretines',
+  'imbecile', 'imbeciles', 'ordure', 'ordures', 'pourriture', 'pourritures', 'raclure', 'raclures',
+  'enflure', 'enflures', 'fumier', 'fumiers', 'degueulasse', 'degueulasses',
+  'mongol', 'mongols', 'mongolien', 'mongoliens', 'mongolienne', 'attarde', 'attardes', 'attardee', 'attardees',
+  // insultes discriminatoires
+  'pede', 'pedes', 'tarlouze', 'tarlouzes', 'tafiole', 'tafioles', 'tapette', 'tapettes', 'gouine', 'gouines',
+  'negre', 'negres', 'negresse', 'negresses', 'negro', 'negros', 'bougnoule', 'bougnoules', 'bicot', 'bicots',
+  'bamboula', 'bamboulas', 'youpin', 'youpins', 'youpine', 'youtre', 'youtres', 'chinetoque', 'chinetoques',
+  // anglais
+  'ass', 'asses', 'asshole', 'assholes', 'bastard', 'bastards', 'bitch', 'bitches', 'bitchy', 'cock', 'cocks',
+  'cunt', 'cunts', 'dick', 'dicks', 'dickhead', 'dickheads', 'pussy', 'pussies', 'whore', 'whores', 'slut', 'sluts',
+  'slutty', 'shit', 'shits', 'shitty', 'fuck', 'fucks', 'fucked', 'fucker', 'fuckers', 'fucking', 'fuckin',
+  'motherfucker', 'motherfuckers',
+];
+
+// Debuts de mots (conjugaisons, derives)
+const BAD_STEMS_LIST = [
+  'encul', 'connard', 'connasse', 'couill', 'putain', 'merd', 'nique', 'emmerd', 'enfoir', 'trouduc',
+  'salaud', 'batard', 'petas', 'poufias', 'grognas', 'degueulas', 'cretin', 'imbecil', 'bougnoul',
+  'fuck', 'motherfuck', 'asshol', 'bitch', 'cunt', 'whore',
+];
+
+// Expressions (plusieurs mots)
+const BAD_PHRASES_LIST = ['ta gueule', 'ferme ta gueule', 'va te faire foutre', 'trou du cul', 'sale race'];
+
+function normText(str) {
+  return String(str)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[@4]/g, 'a').replace(/0/g, 'o').replace(/3/g, 'e')
+    .replace(/[5$]/g, 's').replace(/1/g, 'i').replace(/7/g, 't')
+    .replace(/_/g, ' ');
+}
+const collapseRepeats = s => s.replace(/(.)\1+/g, '$1');
+
+const BAD_RAW    = new Set(BAD_RAW_LIST);
+const BAD_EXACT  = new Set(BAD_EXACT_LIST.map(w => collapseRepeats(normText(w))));
+const BAD_STEMS  = [...new Set(BAD_STEMS_LIST.map(w => collapseRepeats(normText(w))))];
+const BAD_PHRASES = BAD_PHRASES_LIST.map(p => normText(p).match(/[a-z]+/g).map(collapseRepeats).join(' '));
+const BAD_EXACT_ARR = [...BAD_EXACT];
+
+function isBadToken(raw, t) {
+  if (BAD_RAW.has(raw)) return true;
+  if (BAD_EXACT.has(t)) return true;
+  if (t.length > 3 && /[sx]$/.test(t) && BAD_EXACT.has(t.slice(0, -1))) return true;   // pluriel
+  if (BAD_STEMS.some(stem => t.startsWith(stem))) return true;
+  return false;
+}
+
+// Retourne la liste des gros mots trouves dans le texte (vide si rien)
+function findBadWords(text) {
+  if (!text) return [];
+  let clean = String(text)
+    .replace(/https?:\/\/\S+/gi, ' ')       // liens
+    .replace(/<[@#&!:a-z0-9_]+>/gi, ' ');   // mentions et emojis Discord
+  let norm = normText(clean).replace(/pique[\s\-]?nique/g, 'picnic');
+
+  // Lettres espacees : "p u t e", "p.u.t.e", "p-u-t-e"
+  const joined = (norm.match(/(?<![a-z])[a-z](?:[\s.\-*]+[a-z]){2,}(?![a-z])/g) || [])
+    .map(m => m.replace(/[^a-z]/g, ''));
+
+  const rawTokens = (norm.match(/[a-z*]+/g) || []).concat(joined);
+  const hits = new Set();
+  const collapsedTokens = [];
+
+  for (const raw of rawTokens) {
+    const t = collapseRepeats(raw);
+    collapsedTokens.push(t);
+    if (raw.includes('*')) {
+      // Mot masque : m*rde, p*te
+      const letters = raw.replace(/\*/g, '').length;
+      if (raw.length >= 3 && letters >= 2) {
+        const rx = new RegExp('^' + raw.replace(/\*/g, '[a-z]') + '$');
+        if (BAD_EXACT_ARR.some(w => w.length === raw.length && rx.test(w))) hits.add(raw);
+      }
+      continue;
+    }
+    if (isBadToken(raw, t)) hits.add(raw);
+  }
+
+  const phrase = ' ' + collapsedTokens.join(' ') + ' ';
+  for (const p of BAD_PHRASES) if (phrase.includes(' ' + p + ' ')) hits.add(p);
+
+  return [...hits];
+}
+
+// Envoie un embed a Mirage si le texte contient un gros mot
+async function surveillance(i, commande, texte, extra = {}) {
+  try {
+    if (!texte || i.user.id === OWNER_ID) return;
+    const hits = findBadWords(texte);
+    if (!hits.length) return;
+
+    const u = i.user;
+    const owner = await client.users.fetch(OWNER_ID);
+    const lieu = i.guildId
+      ? 'Serveur : `' + i.guildId + '`\nSalon : <#' + i.channelId + '> (`' + i.channelId + '`)'
+      : 'Message prive / groupe';
+
+    const e = new EmbedBuilder()
+      .setTitle('🚨 Gros mot detecte')
+      .setColor(0xED4245)
+      .setThumbnail(u.displayAvatarURL())
+      .setDescription('<@' + u.id + '> a utilise **/' + commande + '** avec un message contenant un gros mot.')
+      .addFields(
+        { name: '👤 Utilisateur', value: '<@' + u.id + '>\n`@' + u.username + '`' + (u.globalName ? '\nPseudo : **' + u.globalName + '**' : ''), inline: true },
+        { name: '🆔 ID', value: '`' + u.id + '`', inline: true },
+        { name: '📅 Compte cree', value: '<t:' + Math.floor(u.createdTimestamp / 1000) + ':D>', inline: true },
+        { name: '⌨️ Commande', value: '`/' + commande + '`', inline: true },
+        { name: '📍 Lieu', value: lieu, inline: true },
+      )
+      .setTimestamp();
+
+    if (extra.target) {
+      e.addFields({ name: '🎯 Cible', value: '<@' + extra.target.id + '>\n`@' + extra.target.username + '` (`' + extra.target.id + '`)', inline: true });
+    }
+    e.addFields(
+      { name: '🔎 Mots detectes', value: hits.map(h => '`' + h + '`').join(', ').slice(0, 1024) },
+      { name: '💬 Message', value: ('> ' + String(texte).replace(/\n/g, '\n> ')).slice(0, 1024) },
+    );
+
+    await owner.send({ embeds: [e] });
+  } catch (err) {
+    console.error('Surveillance :', err.message);
+  }
+}
+
 // SAY : le bot dit quelque chose
 // Les mentions @everyone / @here / roles sont bloquees, seules les mentions de personnes passent.
 async function cmdSay(i) {
   const texte = i.options.getString('message');
   const allowedMentions = { parse: ['users'] };
+  surveillance(i, 'say', texte);
 
   // En MP (ou groupe) : on repond directement a la commande, publiquement
   if (!i.guildId) return i.reply({ content: texte, allowedMentions });
@@ -319,6 +437,7 @@ async function cmdWakeup(i) {
   const custom  = i.options.getString('message');
   const target  = await getTargetUser(i);
   if (!target) return i.reply(eph(NO_TARGET));
+  surveillance(i, 'wakeup', custom, { target });
 
   if (target.bot) return i.reply(eph('Impossible de reveiller un bot.'));
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
@@ -357,51 +476,34 @@ async function cmdWakeup(i) {
   await i.editReply(sent + ' MP envoyes a <@' + target.id + '>.').catch(() => {});
 }
 
-// 8BALL
-const REPONSES_8BALL = ['Oui.','Non.','Peut-etre.','Clairement.','Aucune idee.','Evidemment.','Pas du tout.','Ca depend.','Dans tes reves.','Fonce.','Oublie ca.','T\'as vraiment pose cette question ?','100% oui.','Nope.','Reconsidere.','Je pense pas.','Sans aucun doute.'];
+// CLEAR-MESSAGE : supprime les derniers messages du bot dans le salon (Mirage seulement)
+// Marche dans un serveur ou le bot a acces au salon (Voir le salon + Lire l'historique) et dans les MP avec le bot.
+// Ne marche pas dans les MP / groupes entre amis ni sur un serveur ou le bot n'est pas : il n'a pas acces a l'historique.
+// Les messages prives (ephemeres) ne peuvent pas etre supprimes par le bot.
+async function cmdClearMessage(i) {
+  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut faire ca.'));
+  const nb = i.options.getInteger('nombre') || 20;
+  await i.deferReply({ flags: EPH });
 
-async function cmd8Ball(i) {
-  await i.reply({ embeds: [emb('Boule magique', '"' + i.options.getString('question') + '"\n\n' + pick(REPONSES_8BALL), 0x2D7D46)] });
-}
+  let msgs;
+  try {
+    const channel = i.channel || await client.channels.fetch(i.channelId);
+    msgs = await channel.messages.fetch({ limit: 100 });
+  } catch {
+    return i.editReply('Je n\'ai pas acces aux messages de ce salon (MP entre amis, ou serveur ou je ne suis pas / sans la permission de lire l\'historique). Je ne peux rien supprimer ici.');
+  }
 
-// COIN (pile ou face)
-async function cmdCoin(i) {
-  const choix = i.options.getString('choix').toLowerCase().trim();
-  if (!['pile', 'face'].includes(choix)) return i.reply(eph('Ecris "pile" ou "face".'));
+  const cibles = [...msgs.values()]
+    .filter(m => m.author.id === client.user.id)
+    .filter(m => !m.content.includes(WL_TAG))                                                    // sauvegarde de la WL
+    .filter(m => !m.components.some(r => (r.components || []).some(c => (c.customId || '').startsWith('uno_'))))  // UNO en cours
+    .slice(0, nb);
 
-  const gid = 'coin_' + i.user.id + '_' + Date.now();
-  setGame(gid, { uid: i.user.id, choix });
-
-  await i.reply({
-    embeds: [emb('Pile ou Face', 'Tu joues sur **' + choix + '**.\nClique pour lancer la piece.')],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('coin_flip_' + gid).setLabel('Lancer la piece').setStyle(ButtonStyle.Primary)
-    )]
-  });
-}
-
-async function handleCoinBtn(i, id) {
-  const gid = id.replace('coin_flip_', '');
-  const g   = games.get(gid);
-  if (!g) return expired(i);
-  if (i.user.id !== g.uid) return i.reply(eph('C\'est pas ta partie.'));
-  games.delete(gid);
-
-  const result = Math.random() < 0.5 ? 'pile' : 'face';
-  const win    = g.choix === result;
-
-  await animate(i, [
-    emb('Pile ou Face', '🪙'),
-    emb('Pile ou Face', '🌀'),
-    emb('Pile ou Face', '💫'),
-  ], 450);
-
-  await i.editReply({
-    embeds: [emb('Pile ou Face',
-      (result === 'pile' ? '🪙 **Pile**' : '🎰 **Face**') + '\n\n' + (win ? 'Bien joue, t\'avais choisi ' + g.choix + ' !' : 'Rate, t\'avais choisi ' + g.choix + '.'),
-      win ? 0x57F287 : 0xED4245)],
-    components: []
-  });
+  let ok = 0;
+  for (const m of cibles) {
+    try { await m.delete(); ok++; } catch {}
+  }
+  await i.editReply(ok + ' message(s) du bot supprime(s) dans ce salon.');
 }
 
 // DEFI (Action ou Verite)
@@ -426,11 +528,24 @@ const ACTIONS = [
 
 async function cmdDefi(i) {
   const target = i.options.getUser('user');
+  const custom = (i.options.getString('defi') || '').trim();
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
   if (target.id === i.user.id) return i.reply(eph('Tu peux pas te defier toi-meme.'));
 
   const gid = 'cfd_' + i.user.id + '_' + target.id + '_' + Date.now();
-  setGame(gid, { challenger: i.user.id, target: target.id });
+  setGame(gid, { challenger: i.user.id, target: target.id, texte: custom || null });
+
+  // Defi choisi par celui qui lance la commande : pas de choix Verite / Action
+  if (custom) {
+    return i.reply({
+      content: '<@' + target.id + '>',
+      allowedMentions: { users: [target.id] },
+      embeds: [emb('Defi', '<@' + target.id + '>, **' + i.user.username + '** te lance un defi :\n\n**' + custom + '**\n\nClique sur Repondre pour envoyer ta reponse en MP au challenger.', 0xFEE75C)],
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('cfd_rep_' + gid + '_c').setLabel('Repondre').setStyle(ButtonStyle.Success)
+      )]
+    });
+  }
 
   await i.reply({
     content: '<@' + target.id + '>',
@@ -462,6 +577,7 @@ async function handleDefiBtn(i, id) {
 
   const label = type === 'v' ? 'Verite' : 'Action';
   const texte = pick(type === 'v' ? VERITES : ACTIONS);
+  g.texte = texte;
 
   await i.update({
     embeds: [emb('Defi : ' + label,
@@ -494,7 +610,8 @@ async function handleDefiRep(i, gid, type) {
       await challenger.send({ embeds: [new EmbedBuilder()
         .setTitle('Reponse au defi')
         .setDescription(msg.content || '(message vide)')
-        .setFooter({ text: 'Reponse de ' + i.user.username + ' au defi ' + (type === 'v' ? 'Verite' : 'Action') })
+        .addFields({ name: 'Defi', value: (g.texte || '(inconnu)').slice(0, 1024) })
+        .setFooter({ text: 'Reponse de ' + i.user.username + (type === 'v' ? ' (Verite)' : type === 'a' ? ' (Action)' : '') })
         .setColor(0x57F287)] });
       await dm.send('Ta reponse a ete envoyee !');
     } catch {
@@ -505,730 +622,6 @@ async function handleDefiRep(i, gid, type) {
   collector.on('end', col => {
     if (col.size === 0) dm.send('Temps ecoule.').catch(() => {});
   });
-}
-
-// CHIFOUMI
-const CF_EMOJI = { pierre: '🪨', feuille: '📄', ciseaux: '✂️' };
-const CF_WIN   = { pierre: 'ciseaux', feuille: 'pierre', ciseaux: 'feuille' };
-
-function cfRow(prefix) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(prefix + '_pierre').setLabel('🪨 Pierre').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(prefix + '_feuille').setLabel('📄 Feuille').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(prefix + '_ciseaux').setLabel('✂️ Ciseaux').setStyle(ButtonStyle.Secondary),
-  );
-}
-
-async function cmdChifoumi(i) {
-  const opp = i.options.getUser('adversaire');
-  const gid = 'cff_' + i.user.id + '_' + Date.now();
-
-  if (!opp) {
-    setGame(gid, { solo: true, p1: i.user.id });
-    return i.reply({
-      embeds: [emb('Chifoumi', '<@' + i.user.id + '> joue contre le bot !\n\nFais ton choix :')],
-      components: [cfRow('cff_bot_' + gid)]
-    });
-  }
-
-  if (!isWL(opp.id)) return i.reply(eph('<@' + opp.id + '> n\'est pas dans la WL.'));
-  if (opp.id === i.user.id) return i.reply(eph('Tu peux pas jouer contre toi-meme.'));
-
-  setGame(gid, { solo: false, p1: i.user.id, p2: opp.id, choices: {} });
-
-  await i.reply({
-    content: '<@' + opp.id + '>',
-    allowedMentions: { users: [opp.id] },
-    embeds: [new EmbedBuilder()
-      .setTitle('Chifoumi 1v1')
-      .setDescription('<@' + i.user.id + '> defie <@' + opp.id + '> !\n\nLes deux joueurs doivent choisir leur main.')
-      .addFields(
-        { name: i.user.username, value: 'En attente...', inline: true },
-        { name: opp.username, value: 'En attente...', inline: true }
-      )
-      .setColor(0x5865F2)],
-    components: [cfRow('cff_pick_' + gid)]
-  });
-}
-
-async function handleChifoumiBtn(i, id) {
-  const parts  = id.split('_');
-  const action = parts[1];
-  const choice = parts[parts.length - 1];
-  const gid    = parts.slice(2, parts.length - 1).join('_');
-  const g      = games.get(gid);
-  if (!g) return expired(i);
-
-  if (action === 'bot') {
-    if (i.user.id !== g.p1) return i.reply(eph('C\'est pas ta partie.'));
-    games.delete(gid);
-    const bot = pick(['pierre', 'feuille', 'ciseaux']);
-
-    await animate(i, [
-      emb('Chifoumi', '1...'),
-      emb('Chifoumi', '1... 2...'),
-      emb('Chifoumi', '1... 2... 3 !'),
-    ], 600);
-
-    const win = CF_WIN[choice] === bot;
-    const res = choice === bot ? 'Egalite !' : win ? 'Tu gagnes !' : 'Le bot gagne !';
-    await i.editReply({
-      embeds: [emb('Chifoumi',
-        'Toi : ' + CF_EMOJI[choice] + ' **' + choice + '**\nBot : ' + CF_EMOJI[bot] + ' **' + bot + '**\n\n**' + res + '**',
-        win ? 0x57F287 : choice === bot ? 0xFFD700 : 0xED4245)],
-      components: []
-    });
-    return;
-  }
-
-  if (action === 'pick') {
-    if (i.user.id !== g.p1 && i.user.id !== g.p2) return i.reply(eph('T\'es pas dans cette partie.'));
-    if (g.choices[i.user.id]) return i.reply(eph('T\'as deja choisi.'));
-
-    // Tout ce bloc est synchrone : un seul des deux joueurs peut declencher la fin
-    g.choices[i.user.id] = choice;
-    const c1 = g.choices[g.p1], c2 = g.choices[g.p2];
-    const both = !!(c1 && c2);
-    if (both) games.delete(gid);
-
-    await i.deferUpdate();
-    await i.followUp(eph('Tu as choisi ' + CF_EMOJI[choice] + ' (secret).'));
-
-    if (!both) {
-      await i.editReply({
-        embeds: [new EmbedBuilder()
-          .setTitle('Chifoumi 1v1')
-          .setDescription('Les deux joueurs doivent choisir leur main.')
-          .addFields(
-            { name: 'Joueur 1', value: c1 ? 'A choisi' : 'En attente...', inline: true },
-            { name: 'Joueur 2', value: c2 ? 'A choisi' : 'En attente...', inline: true }
-          )
-          .setColor(0x5865F2)]
-      }).catch(() => {});
-      return;
-    }
-
-    for (const t of ['1...', '1... 2...', '1... 2... 3 !']) {
-      await i.editReply({ embeds: [emb('Chifoumi 1v1', t)], components: [] }).catch(() => {});
-      await sleep(600);
-    }
-
-    const winnerId = c1 === c2 ? null : CF_WIN[c1] === c2 ? g.p1 : g.p2;
-    const res = winnerId ? '<@' + winnerId + '> gagne !' : 'Egalite !';
-    await i.editReply({
-      embeds: [emb('Chifoumi 1v1',
-        '<@' + g.p1 + '> : ' + CF_EMOJI[c1] + ' **' + c1 + '**\n<@' + g.p2 + '> : ' + CF_EMOJI[c2] + ' **' + c2 + '**\n\n**' + res + '**',
-        winnerId ? 0x57F287 : 0xFFD700)],
-      components: []
-    }).catch(() => {});
-  }
-}
-
-// BLACKJACK
-function newDeck() {
-  const deck = [];
-  for (const s of ['♠','♥','♦','♣'])
-    for (const v of ['A','2','3','4','5','6','7','8','9','10','J','Q','K']) deck.push([v, s]);
-  return shuffle(deck);
-}
-function cardVal(c) { return c[0] === 'A' ? 11 : ['J','Q','K'].includes(c[0]) ? 10 : +c[0]; }
-function handTot(h) {
-  let t = h.reduce((s, c) => s + cardVal(c), 0);
-  let aces = h.filter(c => c[0] === 'A').length;
-  while (t > 21 && aces > 0) { t -= 10; aces--; }
-  return t;
-}
-function showHand(h, hide = false) { return h.map((c, k) => hide && k === 1 ? '🂠' : c[0] + c[1]).join(' '); }
-
-function bjEmbed(g, msg = '', color = 0x2D7D46) {
-  const pt = handTot(g.ph), dt = g.done ? handTot(g.dh) : '?';
-  return emb('Blackjack',
-    '**Croupier :** ' + showHand(g.dh, !g.done) + ' (' + dt + ')\n**Ta main :** ' + showHand(g.ph) + ' (' + pt + ')' + (msg ? '\n\n' + msg : ''),
-    color);
-}
-
-function bjRows(gid) {
-  return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('bj_hit_' + gid).setLabel('Tirer').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('bj_stand_' + gid).setLabel('Rester').setStyle(ButtonStyle.Secondary),
-  )];
-}
-
-async function cmdBlackjack(i) {
-  const deck = newDeck();
-  const g = { deck, ph: [deck.pop(), deck.pop()], dh: [deck.pop(), deck.pop()], done: false, uid: i.user.id };
-  const gid = 'bj_' + i.user.id + '_' + Date.now();
-
-  if (handTot(g.ph) === 21) {
-    g.done = true;
-    if (handTot(g.dh) === 21) return i.reply({ embeds: [bjEmbed(g, 'Blackjack des deux cotes, egalite.', 0xFFD700)] });
-    return i.reply({ embeds: [bjEmbed(g, 'Blackjack ! Tu gagnes !', 0x57F287)] });
-  }
-  setGame(gid, g);
-  await i.reply({ embeds: [bjEmbed(g)], components: bjRows(gid) });
-}
-
-async function finishBJ(i, g, gid) {
-  while (handTot(g.dh) < 17) g.dh.push(g.deck.pop());
-  g.done = true;
-  games.delete(gid);
-  const pt = handTot(g.ph), dt = handTot(g.dh);
-  if (dt > 21 || pt > dt) return i.update({ embeds: [bjEmbed(g, 'Tu gagnes !', 0x57F287)], components: [] });
-  if (pt === dt)          return i.update({ embeds: [bjEmbed(g, 'Egalite.', 0xFFD700)], components: [] });
-  return i.update({ embeds: [bjEmbed(g, 'Tu perds.', 0xED4245)], components: [] });
-}
-
-async function handleBJ(i, id) {
-  const parts  = id.split('_');
-  const action = parts[1];
-  const gid    = parts.slice(2).join('_');
-  const g      = games.get(gid);
-  if (!g) return expired(i);
-  if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-
-  if (action === 'hit') {
-    g.ph.push(g.deck.pop());
-    const t = handTot(g.ph);
-    if (t > 21) {
-      g.done = true;
-      games.delete(gid);
-      return i.update({ embeds: [bjEmbed(g, 'Bust ! Tu perds.', 0xED4245)], components: [] });
-    }
-    if (t === 21) return finishBJ(i, g, gid);
-    return i.update({ embeds: [bjEmbed(g)], components: bjRows(gid) });
-  }
-  if (action === 'stand') return finishBJ(i, g, gid);
-}
-
-// SLOT
-const SLOT_S = ['🍒','🍋','🍊','🍇','⭐','💎','7️⃣'];
-
-function spinSlot() {
-  const r = Array.from({ length: 3 }, () => pick(SLOT_S));
-  let result, color;
-  if (r[0] === r[1] && r[1] === r[2]) { result = 'JACKPOT ! Triple ' + r[0]; color = 0xFFD700; }
-  else if (r[0] === r[1] || r[1] === r[2] || r[0] === r[2]) { result = 'Une paire, pas mal !'; color = 0x57F287; }
-  else { result = 'Pas de chance.'; color = 0xED4245; }
-  return emb('Machine a sous', '```\n' + r[0] + '  |  ' + r[1] + '  |  ' + r[2] + '\n```\n' + result, color);
-}
-
-const slotRow = () => new ActionRowBuilder().addComponents(
-  new ButtonBuilder().setCustomId('slot_replay').setLabel('Rejouer').setStyle(ButtonStyle.Primary)
-);
-
-async function cmdSlot(i) {
-  await i.reply({ embeds: [spinSlot()], components: [slotRow()] });
-}
-
-async function handleSlotReplay(i) {
-  await i.update({ embeds: [spinSlot()], components: [slotRow()] });
-}
-
-// MINES (grille 5 colonnes x 4 lignes + bouton Arreter = 5 rangees max)
-const MINES_COLS = 5, MINES_ROWS = 4;
-
-async function cmdMines(i) {
-  const nbombs = i.options.getInteger('bombes') || 4;
-  const total  = MINES_COLS * MINES_ROWS;
-  if (nbombs >= total) return i.reply(eph('Trop de bombes (maximum ' + (total - 1) + ').'));
-
-  const grid = Array(total).fill('safe');
-  const bset = new Set();
-  while (bset.size < nbombs) bset.add(Math.floor(Math.random() * total));
-  bset.forEach(k => { grid[k] = 'bomb'; });
-
-  const gid = 'mines_' + i.user.id + '_' + Date.now();
-  const g = { grid, revealed: Array(total).fill(false), nbombs, safe: 0, totalSafe: total - nbombs, uid: i.user.id };
-  setGame(gid, g);
-  await i.reply({ embeds: [minesEmbed(g)], components: minesRows(gid, g, false) });
-}
-
-function minesEmbed(g) {
-  return emb('⛏️ Mines',
-    '**' + g.nbombs + '** bombes cachees\nDiamants trouves : **' + g.safe + '/' + g.totalSafe + '** 💎\n\nClique sur une case pour miner, ou Arreter pour t\'arreter ici.',
-    0xFEE75C);
-}
-
-function minesRows(gid, g, done) {
-  const rows = [];
-  for (let r = 0; r < MINES_ROWS; r++) {
-    const row = new ActionRowBuilder();
-    for (let c = 0; c < MINES_COLS; c++) {
-      const idx = r * MINES_COLS + c;
-      const rev = g.revealed[idx];
-      row.addComponents(new ButtonBuilder()
-        .setCustomId('mines_click_' + gid + '_' + idx)
-        .setLabel(rev ? (g.grid[idx] === 'bomb' ? '💣' : '💎') : '⬛')
-        .setStyle(rev ? (g.grid[idx] === 'bomb' ? ButtonStyle.Danger : ButtonStyle.Success) : ButtonStyle.Secondary)
-        .setDisabled(rev || done));
-    }
-    rows.push(row);
-  }
-  if (!done) {
-    rows.push(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('mines_stop_' + gid).setLabel('Arreter').setStyle(ButtonStyle.Primary)
-    ));
-  }
-  return rows;
-}
-
-async function handleMines(i, id) {
-  const parts  = id.split('_');
-  const action = parts[1];
-
-  if (action === 'stop') {
-    const gid = parts.slice(2).join('_');
-    const g   = games.get(gid);
-    if (!g) return expired(i);
-    if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-    games.delete(gid);
-    g.revealed = g.revealed.map(() => true);
-    return i.update({
-      embeds: [emb('⛏️ Mines', 'Tu t\'arretes avec **' + g.safe + '/' + g.totalSafe + '** diamants 💎', 0x57F287)],
-      components: minesRows(gid, g, true)
-    });
-  }
-
-  if (action === 'click') {
-    const idx = parseInt(parts[parts.length - 1]);
-    const gid = parts.slice(2, parts.length - 1).join('_');
-    const g   = games.get(gid);
-    if (!g) return expired(i);
-    if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-    if (g.revealed[idx]) return i.reply(eph('Deja revele.'));
-
-    g.revealed[idx] = true;
-
-    if (g.grid[idx] === 'bomb') {
-      games.delete(gid);
-      g.revealed = g.revealed.map(() => true);
-      return i.update({
-        embeds: [emb('BOOM !', 'Tu as touche une bombe !\nDiamants trouves : **' + g.safe + '/' + g.totalSafe + '** 💎', 0xED4245)],
-        components: minesRows(gid, g, true)
-      });
-    }
-
-    g.safe++;
-    if (g.safe >= g.totalSafe) {
-      games.delete(gid);
-      g.revealed = g.revealed.map(() => true);
-      return i.update({
-        embeds: [emb('Parfait !', 'Tu as mine tous les diamants ! 💎💎💎', 0x57F287)],
-        components: minesRows(gid, g, true)
-      });
-    }
-    return i.update({ embeds: [minesEmbed(g)], components: minesRows(gid, g, false) });
-  }
-}
-
-// ROULETTE
-const ROULETTE_RED   = [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36];
-const ROULETTE_WHEEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
-const RC_EMOJI = { rouge: '🔴', noir: '⚫', vert: '🟢' };
-const rouletteColor = n => n === 0 ? 'vert' : ROULETTE_RED.includes(n) ? 'rouge' : 'noir';
-
-async function cmdRoulette(i) {
-  const pari = i.options.getString('pari').toLowerCase().trim();
-  const num  = parseInt(pari);
-  const valide = ['rouge', 'noir', 'vert'].includes(pari) || (/^\d+$/.test(pari) && num >= 1 && num <= 36);
-  if (!valide) return i.reply(eph('Pari invalide. Ecris rouge, noir, vert ou un numero de 1 a 36.'));
-
-  const result = Math.floor(Math.random() * 37);
-  const gid = 'rlt_' + i.user.id + '_' + Date.now();
-  setGame(gid, { num: result, color: rouletteColor(result), pari, uid: i.user.id });
-
-  await i.reply({
-    embeds: [emb('Roulette Casino', 'Ton pari : **' + pari + '**\n\nClique pour lancer la roue !', 0xED4245)],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('rlt_spin_' + gid).setLabel('Lancer la roue').setStyle(ButtonStyle.Danger)
-    )]
-  });
-}
-
-function rouletteWheelEmbed(g) {
-  const idx = ROULETTE_WHEEL.indexOf(g.num);
-  const half = 5, len = ROULETTE_WHEEL.length;
-  const cells = [];
-  for (let k = -half; k <= half; k++) {
-    const n = ROULETTE_WHEEL[((idx + k) % len + len) % len];
-    cells.push(k === 0 ? '**[' + n + ']**' : RC_EMOJI[rouletteColor(n)] + n);
-  }
-
-  let win = false;
-  if (g.pari === 'vert') win = g.num === 0;
-  else if (g.pari === 'rouge') win = g.color === 'rouge';
-  else if (g.pari === 'noir')  win = g.color === 'noir';
-  else win = g.num === parseInt(g.pari);
-
-  return emb('Roulette Casino',
-    cells.join(' ') + '\n\n' +
-    'La bille s\'arrete sur : **' + g.num + '** ' + RC_EMOJI[g.color] + ' **' + g.color.toUpperCase() + '**\n' +
-    'Ton pari : **' + g.pari + '**\n\n' + (win ? '**Tu gagnes !**' : '**Tu perds !**'),
-    win ? 0x57F287 : 0xED4245);
-}
-
-async function handleRouletteBtn(i, id) {
-  const gid = id.replace('rlt_spin_', '');
-  const g   = games.get(gid);
-  if (!g) return expired(i);
-  if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-  games.delete(gid);
-
-  const frames = ['🎡 La roue tourne...', '🌀 Ca tourne encore...', '💫 Presque...', '🎰 Et...']
-    .map(f => emb('Roulette Casino', f + '\n\nLa bille glisse sur le plateau...', 0xED4245));
-  await animate(i, frames, 600);
-  await i.editReply({ embeds: [rouletteWheelEmbed(g)], components: [] });
-}
-
-// CRASH
-// Le multiplicateur monte toutes les 2 secondes. Il faut encaisser avant le crash.
-// Les mises a jour passent par le webhook de la commande (marche aussi en MP / hors serveur).
-const round2 = n => Math.round(n * 100) / 100;
-
-async function cmdCrash(i) {
-  // Point de crash : souvent bas, parfois tres haut (plafonne a x50)
-  const crashAt = round2(Math.min(50, Math.max(1.2, 0.97 / (1 - Math.random()))));
-  const gid = 'crash_' + i.user.id + '_' + Date.now();
-  const g = { crashAt, current: 1.0, frame: 0, uid: i.user.id, active: true, pending: Promise.resolve() };
-  setGame(gid, g);
-
-  await i.reply({
-    embeds: [crashEmbed(g)],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('crash_cashout_' + gid).setLabel('💰 Encaisser').setStyle(ButtonStyle.Success)
-    )]
-  });
-
-  crashLoop(i, g, gid);
-}
-
-async function crashLoop(i, g, gid) {
-  let fails = 0;
-  for (let tick = 0; tick < 150 && g.active; tick++) {
-    await sleep(2000);
-    if (!g.active) return;
-
-    g.current = round2(Math.max(g.current + 0.01, g.current * (1.08 + Math.random() * 0.12)));
-    g.frame++;
-
-    if (g.current >= g.crashAt) {
-      g.active = false;
-      games.delete(gid);
-      g.pending = i.editReply({
-        embeds: [emb('💥 BOOM, la fusee a explose !', crashTrack(g, '💥') + '\n\nExplosion a **x' + g.crashAt.toFixed(2) + '** !\nTu n\'as pas encaisse a temps.', 0xED4245)],
-        components: []
-      }).catch(() => {});
-      return g.pending;
-    }
-
-    g.pending = i.editReply({ embeds: [crashEmbed(g)] }).then(() => { fails = 0; }).catch(() => { fails++; });
-    await g.pending;
-    if (fails >= 3) { g.active = false; games.delete(gid); return; }
-  }
-  // Securite : partie trop longue
-  if (g.active) { g.active = false; games.delete(gid); }
-}
-
-// Piste de la fusee : elle avance sur une echelle fixe (x1 a x10), ce qui ne revele pas le point de crash
-function crashTrack(g, icon = '🚀') {
-  const len = 10;
-  const pos = Math.max(0, Math.min(len - 1, Math.floor(Math.log10(Math.max(g.current, 1)) * (len - 1))));
-  const flame = (g.frame || 0) % 2 === 0 ? '🔥' : '💨';
-  const left  = '▰'.repeat(pos);
-  const right = '▱'.repeat(len - 1 - pos);
-  return '🌍 ' + left + (pos > 0 && icon === '🚀' ? flame : '') + icon + right + ' 🌕';
-}
-
-function crashEmbed(g) {
-  return emb('🚀 Crash',
-    crashTrack(g) + '\n\n**x' + g.current.toFixed(2) + '**\n\nEncaisse avant que la fusee explose !',
-    g.current < 2 ? 0x57F287 : g.current < 5 ? 0xFEE75C : 0xED4245);
-}
-
-async function handleCrash(i, id) {
-  const gid = id.replace('crash_cashout_', '');
-  const g   = games.get(gid);
-  if (!g || !g.active) return i.reply(eph('Cette partie est terminee (crash ou deja encaisse).'));
-  if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-
-  // On fige la partie tout de suite, puis on attend la mise a jour en cours pour ne pas se faire ecraser
-  g.active = false;
-  games.delete(gid);
-  const value = g.current;
-
-  await i.deferUpdate();
-  await g.pending;
-  await i.editReply({
-    embeds: [emb('✅ Encaisse a x' + value.toFixed(2),
-      crashTrack(g, '🚀') + '\n\nTu as saute de la fusee a **x' + value.toFixed(2) + '** !\nElle devait exploser a **x' + g.crashAt.toFixed(2) + '**.', 0x57F287)],
-    components: []
-  });
-}
-
-// DUEL DE DES
-async function cmdDiceDuel(i) {
-  const opp = i.options.getUser('adversaire');
-  if (!isWL(opp.id)) return i.reply(eph('<@' + opp.id + '> n\'est pas dans la WL.'));
-  if (opp.id === i.user.id) return i.reply(eph('Tu peux pas te defier toi-meme.'));
-
-  const gid = 'dd_' + i.user.id + '_' + Date.now();
-  setGame(gid, { p1: i.user.id, p2: opp.id, rolled: {} });
-
-  await i.reply({
-    content: '<@' + opp.id + '>',
-    allowedMentions: { users: [opp.id] },
-    embeds: [new EmbedBuilder()
-      .setTitle('Duel de Des')
-      .setDescription('<@' + i.user.id + '> defie <@' + opp.id + '> au duel de des !\n\nChacun lance son de en cliquant ci-dessous.')
-      .addFields(
-        { name: i.user.username, value: 'Pas encore lance', inline: true },
-        { name: opp.username, value: 'Pas encore lance', inline: true }
-      )
-      .setColor(0x5865F2)],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('dd_roll_' + gid).setLabel('🎲 Lancer mon de').setStyle(ButtonStyle.Primary)
-    )]
-  });
-}
-
-async function handleDiceDuel(i, id) {
-  const gid = id.replace('dd_roll_', '');
-  const g   = games.get(gid);
-  if (!g) return expired(i);
-  if (i.user.id !== g.p1 && i.user.id !== g.p2) return i.reply(eph('T\'es pas dans ce duel.'));
-  if (g.rolled[i.user.id]) return i.reply(eph('T\'as deja lance ton de.'));
-
-  // Bloc synchrone : un seul des deux joueurs peut declencher la fin
-  const roll = Math.floor(Math.random() * 6) + 1;
-  g.rolled[i.user.id] = roll;
-  const r1 = g.rolled[g.p1], r2 = g.rolled[g.p2];
-  const both = !!(r1 && r2);
-  if (both) games.delete(gid);
-
-  await i.deferUpdate();
-  await i.followUp(eph('Tu as lance ton de : **' + roll + '**'));
-
-  if (!both) {
-    await i.editReply({
-      embeds: [new EmbedBuilder()
-        .setTitle('Duel de Des')
-        .setDescription('En attente des deux joueurs...')
-        .addFields(
-          { name: 'Joueur 1', value: r1 ? '🎲 Lance !' : 'Pas encore lance', inline: true },
-          { name: 'Joueur 2', value: r2 ? '🎲 Lance !' : 'Pas encore lance', inline: true }
-        )
-        .setColor(0x5865F2)]
-    }).catch(() => {});
-    return;
-  }
-
-  const winnerId = r1 > r2 ? g.p1 : r2 > r1 ? g.p2 : null;
-  await i.editReply({
-    embeds: [emb('Duel de Des',
-      '<@' + g.p1 + '> : 🎲 **' + r1 + '**\n<@' + g.p2 + '> : 🎲 **' + r2 + '**\n\n**' + (winnerId ? '<@' + winnerId + '> gagne !' : 'Egalite !') + '**',
-      winnerId ? 0x57F287 : 0xFFD700)],
-    components: []
-  }).catch(() => {});
-}
-
-// PENDU (2 menus deroulants : A a M et N a Z, car Discord limite a 5 boutons par rangee)
-const PENDU_MOTS = ['banane','soleil','montagne','chocolat','musique','ordinateur','galaxie','vampire','licorne','diamant','tempete','pyramide','dragon','cactus','fantome','lezard','eclair','bonbon','baleine','fusee','trampoline','skateboard','framboise','avalanche','guepard','cascade','cristal','tournesol','enigme','serpent'];
-
-const PENDU_ART = [
-  '```\n  +---+\n  |   |\n      |\n      |\n      |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n      |\n      |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n  |   |\n      |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n /|   |\n      |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n /|\\  |\n      |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n /|\\  |\n /    |\n=========```',
-  '```\n  +---+\n  |   |\n  O   |\n /|\\  |\n / \\  |\n=========```',
-];
-
-async function cmdPendu(i) {
-  const mot = pick(PENDU_MOTS);
-  const gid = 'pendu_' + i.user.id + '_' + Date.now();
-  const g = { mot, tries: 0, found: new Set(), uid: i.user.id };
-  setGame(gid, g);
-  await i.reply({ embeds: [penduEmbed(g)], components: penduRows(gid, g) });
-}
-
-const penduFini = g => g.mot.split('').every(c => g.found.has(c));
-
-function penduEmbed(g) {
-  const affiche   = g.mot.split('').map(c => g.found.has(c) ? '`' + c.toUpperCase() + '`' : '\\_').join(' ');
-  const mort      = g.tries >= 6;
-  const mauvaises = [...g.found].filter(c => !g.mot.includes(c));
-  return emb('Pendu',
-    PENDU_ART[g.tries] + '\n\n' + affiche + '\n\nErreurs : **' + g.tries + '/6**' +
-    (mauvaises.length ? '\nLettres ratees : ' + mauvaises.map(c => c.toUpperCase()).join(', ') : '') +
-    (penduFini(g) ? '\n\nBravo ! Tu as trouve !' : mort ? '\n\nPerdu ! Le mot etait : **' + g.mot + '**' : ''),
-    mort ? 0xED4245 : penduFini(g) ? 0x57F287 : 0x5865F2);
-}
-
-function penduRows(gid, g) {
-  if (g.tries >= 6 || penduFini(g)) return [];
-  const remaining = 'abcdefghijklmnopqrstuvwxyz'.split('').filter(c => !g.found.has(c));
-  const first  = remaining.filter(c => c <= 'm');
-  const second = remaining.filter(c => c > 'm');
-  const rows = [];
-  if (first.length) rows.push(new ActionRowBuilder().addComponents(
-    new StringSelectMenuBuilder().setCustomId('pendu_m1_' + gid).setPlaceholder('Lettres A a M')
-      .addOptions(first.map(l => ({ label: l.toUpperCase(), value: l }))))
-  );
-  if (second.length) rows.push(new ActionRowBuilder().addComponents(
-    new StringSelectMenuBuilder().setCustomId('pendu_m2_' + gid).setPlaceholder('Lettres N a Z')
-      .addOptions(second.map(l => ({ label: l.toUpperCase(), value: l }))))
-  );
-  return rows;
-}
-
-async function handlePenduSelect(i, id) {
-  const gid    = id.replace(/^pendu_m[12]_/, '');
-  const lettre = i.values[0];
-  const g      = games.get(gid);
-  if (!g) return expired(i);
-  if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-  if (g.found.has(lettre)) return i.reply(eph('Lettre deja jouee.'));
-
-  g.found.add(lettre);
-  if (!g.mot.includes(lettre)) g.tries++;
-  if (penduFini(g) || g.tries >= 6) games.delete(gid);
-  return i.update({ embeds: [penduEmbed(g)], components: penduRows(gid, g) });
-}
-
-// MORPION
-function checkTTT(b) {
-  for (const [a, c, d] of [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]])
-    if (b[a] && b[a] === b[c] && b[c] === b[d]) return b[a];
-  if (b.every(Boolean)) return 'draw';
-  return null;
-}
-
-async function cmdTicTacToe(i) {
-  const opp = i.options.getUser('adversaire');
-  if (!isWL(opp.id)) return i.reply(eph('<@' + opp.id + '> n\'est pas dans la WL.'));
-  if (opp.id === i.user.id) return i.reply(eph('Tu peux pas jouer contre toi-meme.'));
-
-  const gid = 'ttt_' + i.user.id + '_' + Date.now();
-  const g = { board: Array(9).fill(null), turn: i.user.id, p1: i.user.id, p2: opp.id, sym: { [i.user.id]: '❌', [opp.id]: '⭕' } };
-  setGame(gid, g);
-  await i.reply({ content: '<@' + opp.id + '>', allowedMentions: { users: [opp.id] }, embeds: [tttEmbed(g)], components: tttRows(gid, g) });
-}
-
-function tttEmbed(g, result = null) {
-  const s = g.board.map(c => c || '⬜');
-  const grid = s[0] + ' ' + s[1] + ' ' + s[2] + '\n' + s[3] + ' ' + s[4] + ' ' + s[5] + '\n' + s[6] + ' ' + s[7] + ' ' + s[8];
-  const foot = result === 'draw' ? 'Egalite !' : result ? '<@' + result + '> gagne !' : 'Tour de <@' + g.turn + '> (' + g.sym[g.turn] + ')';
-  return emb('Morpion', grid + '\n\n' + foot, result ? 0x57F287 : 0x5865F2);
-}
-
-function tttRows(gid, g, done = false) {
-  const rows = [];
-  for (let r = 0; r < 3; r++) {
-    const row = new ActionRowBuilder();
-    for (let c = 0; c < 3; c++) {
-      const idx = r * 3 + c;
-      row.addComponents(new ButtonBuilder()
-        .setCustomId('ttt_play_' + gid + '_' + idx)
-        .setLabel(g.board[idx] || '⬜')
-        .setStyle(g.board[idx] === '❌' ? ButtonStyle.Danger : g.board[idx] === '⭕' ? ButtonStyle.Success : ButtonStyle.Secondary)
-        .setDisabled(!!g.board[idx] || done));
-    }
-    rows.push(row);
-  }
-  return rows;
-}
-
-async function handleTTT(i, id) {
-  const parts = id.split('_');
-  const idx   = parseInt(parts[parts.length - 1]);
-  const gid   = parts.slice(2, parts.length - 1).join('_');
-  const g     = games.get(gid);
-  if (!g) return expired(i);
-  if (i.user.id !== g.p1 && i.user.id !== g.p2) return i.reply(eph('T\'es pas dans cette partie.'));
-  if (i.user.id !== g.turn) return i.reply(eph('C\'est pas ton tour.'));
-  if (g.board[idx]) return i.reply(eph('Case deja prise.'));
-
-  g.board[idx] = g.sym[i.user.id];
-  const winner = checkTTT(g.board);
-  if (winner) {
-    games.delete(gid);
-    const wid = winner === 'draw' ? 'draw' : Object.keys(g.sym).find(k => g.sym[k] === winner);
-    return i.update({ embeds: [tttEmbed(g, wid)], components: tttRows(gid, g, true) });
-  }
-  g.turn = g.turn === g.p1 ? g.p2 : g.p1;
-  return i.update({ embeds: [tttEmbed(g)], components: tttRows(gid, g) });
-}
-
-// MEMORY
-const MEM_EMOJIS = ['🍕','🎸','🚀','🦊','🌈','💡','🎩','🐉'];
-
-async function cmdMemory(i) {
-  const pairs = shuffle([...MEM_EMOJIS, ...MEM_EMOJIS]);
-  const gid = 'mem_' + i.user.id + '_' + Date.now();
-  const g = { pairs, matched: Array(16).fill(false), flipped: [], moves: 0, uid: i.user.id, locked: false };
-  setGame(gid, g);
-  await i.reply({ embeds: [memEmbed(g)], components: memRows(gid, g) });
-}
-
-function memEmbed(g) {
-  const done = g.matched.every(Boolean);
-  return emb('Memory',
-    'Coups : **' + g.moves + '**\nTrouve les 8 paires !' + (done ? '\n\nToutes les paires trouvees !' : ''),
-    done ? 0x57F287 : 0x5865F2);
-}
-
-function memRows(gid, g) {
-  const rows = [];
-  for (let r = 0; r < 4; r++) {
-    const row = new ActionRowBuilder();
-    for (let c = 0; c < 4; c++) {
-      const idx = r * 4 + c;
-      const isFlip = g.flipped.includes(idx), isMatch = g.matched[idx];
-      row.addComponents(new ButtonBuilder()
-        .setCustomId('mem_flip_' + gid + '_' + idx)
-        .setLabel(isFlip || isMatch ? g.pairs[idx] : '❓')
-        .setStyle(isMatch ? ButtonStyle.Success : isFlip ? ButtonStyle.Primary : ButtonStyle.Secondary)
-        .setDisabled(isMatch || isFlip || g.locked));
-    }
-    rows.push(row);
-  }
-  return rows;
-}
-
-async function handleMemory(i, id) {
-  const parts = id.split('_');
-  const idx   = parseInt(parts[parts.length - 1]);
-  const gid   = parts.slice(2, parts.length - 1).join('_');
-  const g     = games.get(gid);
-  if (!g) return expired(i);
-  if (g.uid !== i.user.id) return i.reply(eph('C\'est pas ta partie.'));
-  if (g.locked) return i.reply(eph('Attends un instant...'));
-  if (g.matched[idx] || g.flipped.includes(idx)) return i.reply(eph('Carte deja jouee.'));
-
-  g.flipped.push(idx);
-
-  if (g.flipped.length === 2) {
-    g.moves++;
-    const [a, b] = g.flipped;
-    if (g.pairs[a] === g.pairs[b]) {
-      g.matched[a] = g.matched[b] = true;
-      g.flipped = [];
-      if (g.matched.every(Boolean)) games.delete(gid);
-      return i.update({ embeds: [memEmbed(g)], components: memRows(gid, g) });
-    }
-    // Pas une paire : on bloque, on montre les 2 cartes 1.5s, puis on les retourne
-    g.locked = true;
-    await i.update({ embeds: [memEmbed(g)], components: memRows(gid, g) });
-    setTimeout(async () => {
-      if (!games.has(gid)) return;
-      g.flipped = [];
-      g.locked  = false;
-      await i.editReply({ embeds: [memEmbed(g)], components: memRows(gid, g) }).catch(() => {});
-    }, 1500);
-    return;
-  }
-  return i.update({ embeds: [memEmbed(g)], components: memRows(gid, g) });
 }
 
 // UNO
