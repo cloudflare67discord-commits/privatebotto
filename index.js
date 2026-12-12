@@ -221,7 +221,46 @@ async function wlName(id) {
   return name;
 }
 
+// Autocompletion de /wl add (membres du serveur qui n'ont pas la WL) et /wl remove (membres WL)
+async function wlAutocomplete(i) {
+  if (i.user.id !== OWNER_ID) return i.respond([]);
+  const sub   = i.options.getSubcommand(false);
+  const typed = i.options.getFocused().toLowerCase().trim();
+
+  if (sub === 'remove') {
+    const ids = [...whitelist].filter(id => id !== OWNER_ID);
+    const entries = await Promise.all(ids.map(async id => ({ id, name: await wlName(id) })));
+    return i.respond(entries
+      .filter(e => !typed || e.name.toLowerCase().includes(typed) || e.id.includes(typed))
+      .slice(0, 25)
+      .map(e => ({ name: (e.name + ' (' + e.id + ')').slice(0, 100), value: e.id })));
+  }
+
+  if (sub === 'add') {
+    if (!i.guild) return i.respond([]);
+    let members = [];
+    try {
+      // Scan du serveur par l'API (pas besoin d'intent dans le code), limite de 2,5 s pour les 3 s de Discord
+      const fetched = await Promise.race([
+        typed ? i.guild.members.search({ query: typed, limit: 100 }) : i.guild.members.list({ limit: 100 }),
+        sleep(2500).then(() => null),
+      ]);
+      members = fetched ? [...fetched.values()] : [...i.guild.members.cache.values()];
+    } catch (e) {
+      members = [...i.guild.members.cache.values()];
+    }
+    const choices = members
+      .filter(m => !m.user.bot && !whitelist.has(m.id))
+      .filter(m => !typed || m.displayName.toLowerCase().includes(typed) || m.user.username.toLowerCase().includes(typed) || m.id.includes(typed))
+      .slice(0, 25)
+      .map(m => ({ name: (m.displayName + ' (@' + m.user.username + ')').slice(0, 100), value: m.id }));
+    return i.respond(choices);
+  }
+  return i.respond([]);
+}
+
 async function handleAutocomplete(i) {
+  if (i.commandName === 'wl') return wlAutocomplete(i);
   if (!['mp', 'wakeup'].includes(i.commandName) || !isWL(i.user.id)) return i.respond([]);
   const typed = i.options.getFocused().toLowerCase().trim();
   const ids = [...whitelist].filter(id => id !== i.user.id);
@@ -246,14 +285,17 @@ async function cmdWL(i) {
   if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut gerer la WL.'));
   const sub = i.options.getSubcommand();
   if (sub === 'add') {
-    const u = i.options.getUser('user');
+    const u = await getTargetUser(i);
+    if (!u) return i.reply(eph(NO_TARGET));
+    if (whitelist.has(u.id)) return i.reply(eph('<@' + u.id + '> est deja dans la WL.'));
     whitelist.add(u.id);
     wlNames.set(u.id, u.globalName || u.username);
     saveWL();
     return i.reply({ content: '<@' + u.id + '>', allowedMentions: { users: [u.id] }, embeds: [emb('Whitelist', '<@' + u.id + '> a ete ajoute a la WL.', 0x57F287)] });
   }
   if (sub === 'remove') {
-    const u = i.options.getUser('user');
+    const u = await getTargetUser(i);
+    if (!u) return i.reply(eph(NO_TARGET));
     if (u.id === OWNER_ID) return i.reply(eph('Tu peux pas te retirer.'));
     whitelist.delete(u.id);
     saveWL();
