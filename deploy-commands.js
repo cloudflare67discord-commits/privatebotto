@@ -27,15 +27,11 @@ const commands = [
     .addStringOption(o => o.setName('message').setDescription('Message personnalisé (optionnel)').setRequired(false).setMaxLength(2000)),
 
   new SlashCommandBuilder()
-    .setName('clear-message')
-    .setDescription('Supprimer les derniers messages du bot dans ce salon (Owner seulement)')
-    .addIntegerOption(o => o.setName('nombre').setDescription('Combien de messages (défaut 20, max 100)').setMinValue(1).setMaxValue(100).setRequired(false)),
-
-  new SlashCommandBuilder()
     .setName('defi')
-    .setDescription('Action ou Vérité, ou un défi de ton choix')
+    .setDescription('Action ou Vérité, avec tes propres défis si tu veux')
     .addUserOption(o => o.setName('user').setDescription('Qui tu défies').setRequired(true))
-    .addStringOption(o => o.setName('defi').setDescription('Ton défi (vide = Action ou Vérité au hasard)').setRequired(false).setMaxLength(500)),
+    .addStringOption(o => o.setName('verite').setDescription('Ta question Vérité (vide = au hasard)').setRequired(false).setMaxLength(500))
+    .addStringOption(o => o.setName('action').setDescription('Ton défi Action (vide = au hasard)').setRequired(false).setMaxLength(500)),
 
   new SlashCommandBuilder().setName('uno').setDescription('Lancer une partie de UNO (Owner seulement)'),
 ]
