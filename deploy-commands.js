@@ -12,7 +12,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName('mp')
     .setDescription('Envoyer un MP à un membre WL via le bot')
-    .addUserOption(o => o.setName('user').setDescription('Destinataire').setRequired(true))
+    .addStringOption(o => o.setName('user').setDescription('Destinataire (liste des membres WL)').setRequired(true).setAutocomplete(true))
     .addStringOption(o => o.setName('message').setDescription('Message').setRequired(true)),
 
   new SlashCommandBuilder()
@@ -23,7 +23,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName('wakeup')
     .setDescription('Réveiller quelqu\'un : MP pendant 30 secondes')
-    .addUserOption(o => o.setName('user').setDescription('Le membre à wakeup').setRequired(true))
+    .addStringOption(o => o.setName('user').setDescription('Le membre à wakeup (liste des membres WL)').setRequired(true).setAutocomplete(true))
     .addStringOption(o => o.setName('message').setDescription('Message personnalisé (optionnel)').setRequired(false).setMaxLength(2000)),
 
   new SlashCommandBuilder()
