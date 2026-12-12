@@ -156,7 +156,6 @@ async function handleCommand(i) {
     case 'mp':     return cmdMP(i);
     case 'say':    return cmdSay(i);
     case 'wakeup': return cmdWakeup(i);
-    case 'clear-message': return cmdClearMessage(i);
     case 'defi':   return cmdDefi(i);
     case 'uno':    return cmdUno(i);
   }
@@ -476,36 +475,6 @@ async function cmdWakeup(i) {
   await i.editReply(sent + ' MP envoyes a <@' + target.id + '>.').catch(() => {});
 }
 
-// CLEAR-MESSAGE : supprime les derniers messages du bot dans le salon (Mirage seulement)
-// Marche dans un serveur ou le bot a acces au salon (Voir le salon + Lire l'historique) et dans les MP avec le bot.
-// Ne marche pas dans les MP / groupes entre amis ni sur un serveur ou le bot n'est pas : il n'a pas acces a l'historique.
-// Les messages prives (ephemeres) ne peuvent pas etre supprimes par le bot.
-async function cmdClearMessage(i) {
-  if (i.user.id !== OWNER_ID) return i.reply(eph('Seul Mirage peut faire ca.'));
-  const nb = i.options.getInteger('nombre') || 20;
-  await i.deferReply({ flags: EPH });
-
-  let msgs;
-  try {
-    const channel = i.channel || await client.channels.fetch(i.channelId);
-    msgs = await channel.messages.fetch({ limit: 100 });
-  } catch {
-    return i.editReply('Je n\'ai pas acces aux messages de ce salon (MP entre amis, ou serveur ou je ne suis pas / sans la permission de lire l\'historique). Je ne peux rien supprimer ici.');
-  }
-
-  const cibles = [...msgs.values()]
-    .filter(m => m.author.id === client.user.id)
-    .filter(m => !m.content.includes(WL_TAG))                                                    // sauvegarde de la WL
-    .filter(m => !m.components.some(r => (r.components || []).some(c => (c.customId || '').startsWith('uno_'))))  // UNO en cours
-    .slice(0, nb);
-
-  let ok = 0;
-  for (const m of cibles) {
-    try { await m.delete(); ok++; } catch {}
-  }
-  await i.editReply(ok + ' message(s) du bot supprime(s) dans ce salon.');
-}
-
 // DEFI (Action ou Verite)
 const VERITES = [
   'C\'est quoi ton plus gros mensonge ?','T\'as deja vole quelque chose ?',
@@ -528,24 +497,14 @@ const ACTIONS = [
 
 async function cmdDefi(i) {
   const target = i.options.getUser('user');
-  const custom = (i.options.getString('defi') || '').trim();
+  const verite = (i.options.getString('verite') || '').trim();
+  const action = (i.options.getString('action') || '').trim();
   if (!isWL(target.id)) return i.reply(eph('<@' + target.id + '> n\'est pas dans la WL.'));
   if (target.id === i.user.id) return i.reply(eph('Tu peux pas te defier toi-meme.'));
 
+  // Tu peux ecrire toi-meme la verite et / ou l'action. Ce qui est vide est tire au hasard.
   const gid = 'cfd_' + i.user.id + '_' + target.id + '_' + Date.now();
-  setGame(gid, { challenger: i.user.id, target: target.id, texte: custom || null });
-
-  // Defi choisi par celui qui lance la commande : pas de choix Verite / Action
-  if (custom) {
-    return i.reply({
-      content: '<@' + target.id + '>',
-      allowedMentions: { users: [target.id] },
-      embeds: [emb('Defi', '<@' + target.id + '>, **' + i.user.username + '** te lance un defi :\n\n**' + custom + '**\n\nClique sur Repondre pour envoyer ta reponse en MP au challenger.', 0xFEE75C)],
-      components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('cfd_rep_' + gid + '_c').setLabel('Repondre').setStyle(ButtonStyle.Success)
-      )]
-    });
-  }
+  setGame(gid, { challenger: i.user.id, target: target.id, verite: verite || null, action: action || null });
 
   await i.reply({
     content: '<@' + target.id + '>',
@@ -576,7 +535,7 @@ async function handleDefiBtn(i, id) {
   if (i.user.id !== g.target) return i.reply(eph('C\'est pas pour toi ce defi.'));
 
   const label = type === 'v' ? 'Verite' : 'Action';
-  const texte = pick(type === 'v' ? VERITES : ACTIONS);
+  const texte = type === 'v' ? (g.verite || pick(VERITES)) : (g.action || pick(ACTIONS));
   g.texte = texte;
 
   await i.update({
@@ -611,7 +570,7 @@ async function handleDefiRep(i, gid, type) {
         .setTitle('Reponse au defi')
         .setDescription(msg.content || '(message vide)')
         .addFields({ name: 'Defi', value: (g.texte || '(inconnu)').slice(0, 1024) })
-        .setFooter({ text: 'Reponse de ' + i.user.username + (type === 'v' ? ' (Verite)' : type === 'a' ? ' (Action)' : '') })
+        .setFooter({ text: 'Reponse de ' + i.user.username + (type === 'v' ? ' (Verite)' : ' (Action)') })
         .setColor(0x57F287)] });
       await dm.send('Ta reponse a ete envoyee !');
     } catch {
